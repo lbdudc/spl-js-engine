@@ -3,6 +3,9 @@ import { readFile, walkDir, isNode, copyFile } from "./file-utils.js";
 import { getExtension } from "./file-utils.js";
 import path from "path";
 
+// folder of the temporary copy where the code insertion points of a component are spliced
+export const CIP_DIR = "__cip__";
+
 class Input {
   constructor() {
     this.handledExtensions = [];
@@ -89,7 +92,7 @@ export class LocalInput extends Input {
   }
 
   addCodePath(newCodePath, main = false) {
-    // a component imported by two others (a diamond) is one component
+    // a component imported twice is added once
     if (this.codePath.includes(newCodePath)) return;
     main ? this.codePath.unshift(newCodePath) : this.codePath.push(newCodePath);
   }
@@ -120,8 +123,7 @@ export class LocalInput extends Input {
 
   copyTemplateCip(tmpCipPath, listCips) {
     let self = this;
-    // each code path has its own folder (named after it, so the fragments keep the order of the paths): two components may have
-    // a file with the same path, and each one is a fragment
+    // one folder per code path, so same-path files of two components are both kept, in the order of the paths
     this.codePath.forEach(function (codePath) {
       if (!codePath) return;
       const key = path
@@ -133,7 +135,7 @@ export class LocalInput extends Input {
         (fPath, isFolder) => {
           if (isFolder) return;
           if (listCips.some((cip) => fPath.includes(cip))) {
-            copyFile(fPath, path.join(tmpCipPath, key, "__cip__"), codePath);
+            copyFile(fPath, path.join(tmpCipPath, key, CIP_DIR), codePath);
           }
         },
         self.ignore
