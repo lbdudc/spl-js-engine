@@ -29,33 +29,18 @@ export default class TemplateEngine {
   }
 
   addDelimiters(type, delimiters) {
-    this.delimiters[type] = [];
-    delimiters.forEach((del) => {
-      this.delimiters[type].push(new Delimiter(del.start, del.end));
-    });
+    this.delimiters[type] = delimiters.map(
+      (d) => new Delimiter(d.start, d.end)
+    );
   }
 
+  // adds a delimiter to the ones of an extension (one stays a single delimiter, more become a list)
   appendDelimiter(type, start, end) {
-    if (this.delimiters[type]) {
-      if (Array.isArray(this.delimiters[type])) {
-        const known = this.delimiters[type].some(
-          (del) => del.start == start && del.end == end
-        );
-        if (!known) this.delimiters[type].push(new Delimiter(start, end));
-      } else {
-        let oldStart = this.delimiters[type].start;
-        let oldEnd = this.delimiters[type].end;
-        if (oldStart == start && oldEnd == end) {
-          return;
-        } else {
-          this.delimiters[type] = [];
-          this.delimiters[type].push(new Delimiter(oldStart, oldEnd));
-          this.delimiters[type].push(new Delimiter(start, end));
-        }
-      }
-    } else {
-      this.delimiters[type] = new Delimiter(start, end);
-    }
+    const known = [].concat(this.delimiters[type] ?? []);
+    if (known.some((d) => d.start == start && d.end == end)) return;
+
+    const all = [...known, new Delimiter(start, end)];
+    this.delimiters[type] = all.length === 1 ? all[0] : all;
   }
 
   delimiterFor(extension) {

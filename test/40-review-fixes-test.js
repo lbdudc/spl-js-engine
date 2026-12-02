@@ -300,3 +300,61 @@ test("generations that overlap on one engine give the same product", async () =>
   const html = (zip) => zip.file("index.html").async("string");
   assert.strictEqual(await html(second), await html(first));
 });
+
+test("appendDelimiter keeps one delimiter single and a second one makes a list", () => {
+  const engine = new TemplateEngine();
+  engine.appendDelimiter("x", "<%", "%>");
+  engine.appendDelimiter("x", "<%", "%>");
+  assert.strictEqual(engine.delimiterFor("x").start, "<%");
+
+  engine.appendDelimiter("x", "/*%", "*/");
+  engine.appendDelimiter("x", "/*%", "*/");
+  assert.deepEqual(
+    engine.delimiterFor("x").map((d) => d.start),
+    ["<%", "/*%"]
+  );
+});
+
+test("generating twice into the same folder does not append to the first product", async () => {
+  const dir = "test/files/simpleSPLwithComponents";
+  const engine = await new DerivationEngine({
+    featureModel: `${dir}/model.uvl`,
+    components: {
+      componentA: `${dir}/componentA`,
+      componentB: `${dir}/componentB`,
+    },
+  });
+  const product = { features: ["featureA", "featureC"] };
+  const out = "test/files/tmp/twice";
+
+  await engine.generateProduct(out, product);
+  const first = fs.readFileSync(`${out}/index.html`, "utf8");
+  await engine.generateProduct(out, product);
+
+  assert.strictEqual(fs.readFileSync(`${out}/index.html`, "utf8"), first);
+});
+
+test("a file with .cip in its name that is not a fragment stays in the product", async () => {
+  const d = tmpDir("cipher");
+  fs.writeFileSync(path.join(d, "config.json"), "{}");
+  fs.writeFileSync(path.join(d, "code", "crypto.cipher.txt"), "secret");
+  fs.writeFileSync(
+    path.join(d, "root.uvl"),
+    "imports\n\tcomp\nfeatures\n\tRoot\n\t\toptional\n\t\t\tcomp.C\n"
+  );
+  fs.writeFileSync(
+    path.join(d, "model.uvl"),
+    "features\n\tC\n\t\toptional\n\t\t\tA\n"
+  );
+  const engine = await new DerivationEngine({
+    featureModel: path.join(d, "root.uvl"),
+    components: { comp: d },
+  });
+
+  const zip = await engine.generateZip({ features: ["A"] });
+
+  assert.strictEqual(
+    await zip.file("crypto.cipher.txt").async("string"),
+    "secret"
+  );
+});

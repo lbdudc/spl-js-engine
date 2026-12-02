@@ -11,45 +11,25 @@ export default class Processor extends Engine {
   process(str, ext, context) {
     let code = this.getTemplateHelperMethods() + "var lines = [];\n";
     let cursor = 0;
-    let match;
-    const delimiterExt = this.getDelimiter(ext);
 
-    if (Array.isArray(delimiterExt)) {
-      let arrayMatchs = [];
-      delimiterExt.forEach((del) => {
-        while ((match = del.regular.exec(str)) !== null) {
-          arrayMatchs.push(match);
-        }
-      });
-      arrayMatchs.sort(function (a, b) {
-        return a.index - b.index;
-      });
-      arrayMatchs.forEach((match) => {
-        code += _newLine(str.slice(cursor, match.index));
-        if (match[1] === "\n") {
-          // javascriptExpression is 'full-line' and starts at
-          // beginning of line, we should add the newline taken by regexp
-          code += 'lines.push("\\n");\n';
-        }
-        code += _newLine(match.slice(1).join(""), true);
-        cursor = match.index + match[0].length;
-      });
-      code += _newLine(str.substr(cursor, str.length - cursor));
-    } else {
-      const delimiter = this.getDelimiter(ext).regular;
+    // an extension has one delimiter or several: every annotation of all of them, in the order of the text
+    const matches = []
+      .concat(this.getDelimiter(ext))
+      .flatMap((delimiter) => [...str.matchAll(delimiter.regular)])
+      .sort((a, b) => a.index - b.index);
 
-      while ((match = delimiter.exec(str)) !== null) {
-        code += _newLine(str.slice(cursor, match.index));
-        if (match[1] === "\n") {
-          // javascriptExpression is 'full-line' and starts at
-          // beginning of line, we should add the newline taken by regexp
-          code += 'lines.push("\\n");\n';
-        }
-        code += _newLine(match.slice(1).join(""), true);
-        cursor = match.index + match[0].length;
+    for (const match of matches) {
+      code += _newLine(str.slice(cursor, match.index));
+      if (match[1] === "\n") {
+        // javascriptExpression is 'full-line' and starts at
+        // beginning of line, we should add the newline taken by regexp
+        code += 'lines.push("\\n");\n';
       }
-      code += _newLine(str.substr(cursor, str.length - cursor));
+      code += _newLine(match.slice(1).join(""), true);
+      cursor = match.index + match[0].length;
     }
+    code += _newLine(str.slice(cursor));
+
     // eliminating superfluous spaces
     code = (code + 'return lines.join("");').replace(/[\r\t\n]/g, "");
 

@@ -15,11 +15,22 @@ import path from "path";
 import fs from "fs";
 import os from "os";
 
-const CIP_MAIN = ".cipmain";
-const CIP = ".cip";
+// a feature model given as an object or as text: json, else xml
+const jsonOrXmlModel = (model) => {
+  if (typeof model == "object") return FeatureModel.fromJson(model);
+  try {
+    return FeatureModel.fromJson(JSON.parse(model));
+  } catch (e) {
+    return FeatureModel.fromXml(model);
+  }
+};
+
 const CIP_DELIMITER = "cip";
 
-const isCipFile = (fPath) => fPath.includes(CIP_MAIN) || fPath.includes(CIP);
+// `x.cipmain.html` has the markers of a code insertion point, `x.cip.html` the code for them
+const CIP_MAIN_FILE = /\.cipmain\./;
+const CIP_FILE = /\.cip(main)?\./;
+const isCipFile = (fPath) => CIP_FILE.test(getFileName(fPath));
 const hasContent = (content) =>
   Boolean(content) && (typeof content != "string" || content.trim() !== "");
 
@@ -161,6 +172,9 @@ export default class DerivationEngine {
       ? fs.mkdtempSync(path.join(os.tmpdir(), "spl-cip-"))
       : null;
 
+    // with components, a file that another component already wrote gets the new code appended
+    const written = new Set();
+
     const generateFile = (fPath, fContent) => {
       if (verbose) {
         console.log("");
@@ -191,14 +205,15 @@ export default class DerivationEngine {
             getExtension(fPath),
             r.context
           );
-          // with components, a file that another component already wrote gets the new code appended
-          const exists = this.components && output.fileExists(fPath);
+          const exists = this.components && written.has(outputPath);
 
           if (fContent === "" && !exists) {
             // an empty file of the platform (`__init__.py`, `.gitkeep`) is part of the product
+            written.add(outputPath);
             return output.add(outputPath, "", true);
           }
           if (!hasContent(generated)) return;
+          written.add(outputPath);
           return exists
             ? output.append(outputPath, generated)
             : output.add(outputPath, generated);
@@ -229,12 +244,12 @@ export default class DerivationEngine {
    */
   _spliceCips(tmpRoot, processor) {
     const tmpPath = tmpRoot + path.sep;
-    this.input.copyTemplateCip(tmpPath, [CIP_MAIN, CIP]);
+    this.input.copyTemplateCip(tmpPath, isCipFile);
     const inputCip = new LocalInput(tmpPath);
     const outputTmp = new LocalOutput(tmpPath);
 
     inputCip.forEachCodeFile((fPath, fContent) => {
-      if (!getFileName(fPath).includes(CIP_MAIN)) return;
+      if (!CIP_MAIN_FILE.test(getFileName(fPath))) return;
 
       // `<tmp>/<component>/__cip__/code/<file>` -> `code/<file>`
       const file = fPath.slice(
@@ -284,48 +299,45 @@ export default class DerivationEngine {
     this.modelTransformation = _eval(mt, "transformation.js");
   }
 
-  setFeatureModel(featureModel, components = []) {
+  setFeatureModel(featureModel, components) {
     if (!featureModel) throw "feature model must be provided";
-    components = components ? components : [];
 
-    if (typeof featureModel == "object") {
-      this.featureModel = FeatureModel.fromJson(featureModel);
-    } else {
-      try {
-        this.featureModel = FeatureModel.fromJson(JSON.parse(featureModel));
-      } catch (e) {
-        if (featureModel.endsWith("uvl")) {
-          this.featureModel = FeatureModel.fromUVL(featureModel, components);
-          if (Object.keys(components).length > 0) {
-            this.components = true;
-            this.setComponents(featureModel, components);
-          }
-        } else {
-          this.featureModel = FeatureModel.fromXml(featureModel);
-        }
+    // a UVL model is a path: it can import components, which need their own folders
+    if (typeof featureModel == "string" && featureModel.endsWith("uvl")) {
+      components = components || [];
+      this.featureModel = FeatureModel.fromUVL(featureModel, components);
+      if (Object.keys(components).length > 0) {
+        this.components = true;
+        this.setComponents(featureModel, components);
       }
+    } else {
+      this.featureModel = jsonOrXmlModel(featureModel);
     }
 
     this.featureModel.validateFeatureModel();
   }
 
   setConfig(config) {
-    if (Array.isArray(config.delimiters)) {
-      config.delimiters.forEach((d) => {
-        d.extension.forEach((e) => {
-          this.input.addHandledExtension(e);
-          if (d.delimiter) {
-            this.templateEngine.addDelimiters(e, d.delimiter);
-          } else {
-            this.templateEngine.addDelimiter(e, d.start, d.end);
-          }
-        });
-      });
-    }
+    this._registerDelimiters(config.delimiters, (extension, d) =>
+      d.delimiter
+        ? this.templateEngine.addDelimiters(extension, d.delimiter)
+        : this.templateEngine.addDelimiter(extension, d.start, d.end)
+    );
 
     if (Array.isArray(config.ignore)) {
       this.input.setIgnorePattern(config.ignore);
     }
+  }
+
+  // `register(extension, delimiter)` for each extension of the delimiters of a config
+  _registerDelimiters(delimiters, register) {
+    if (!Array.isArray(delimiters)) return;
+    delimiters.forEach((d) =>
+      d.extension.forEach((extension) => {
+        this.input.addHandledExtension(extension);
+        register(extension, d);
+      })
+    );
   }
 
   analyseAnnotations() {
@@ -344,23 +356,16 @@ export default class DerivationEngine {
   }
 
   setComponents(featureModel, components) {
-    const imports = UVLFeatureModel.getUVLImports(featureModel, components);
-    imports.forEach(({ name }) => {
-      const codePath = components[name];
-      const config = readJsonFromFile(path.join(codePath, "config.json"));
-      if (Array.isArray(config.delimiters)) {
-        config.delimiters.forEach((d) => {
-          d.extension.forEach((e) => {
-            this.input.addHandledExtension(e);
-            this.templateEngine.appendDelimiter(e, d.start, d.end);
-          });
-        });
+    const [mainName] = Object.keys(components);
+    UVLFeatureModel.getUVLImports(featureModel, components).forEach(
+      ({ name }) => {
+        const codePath = components[name];
+        const config = readJsonFromFile(path.join(codePath, "config.json"));
+        this._registerDelimiters(config.delimiters, (extension, d) =>
+          this.templateEngine.appendDelimiter(extension, d.start, d.end)
+        );
+        this.input.addCodePath(path.join(codePath, "code"), name === mainName);
       }
-
-      this.input.addCodePath(
-        path.join(codePath, "code"),
-        name === Object.keys(components)[0]
-      );
-    });
+    );
   }
 }

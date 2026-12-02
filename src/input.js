@@ -127,7 +127,8 @@ export class LocalInput extends Input {
     return contentCip;
   }
 
-  copyTemplateCip(tmpCipPath, listCips) {
+  // copies the files for which `isCipFile(path)` is true, see `copyFile`
+  copyTemplateCip(tmpCipPath, isCipFile) {
     // one folder per code path, so same-path files of two components are both kept, in the order of the paths
     this.codePath.forEach((codePath) => {
       if (!codePath) return;
@@ -136,7 +137,7 @@ export class LocalInput extends Input {
         codePath,
         (fPath, isFolder) => {
           if (isFolder) return;
-          if (listCips.some((cip) => fPath.includes(cip))) {
+          if (isCipFile(fPath)) {
             copyFile(fPath, path.join(tmpCipPath, key, CIP_DIR), codePath);
           }
         },
