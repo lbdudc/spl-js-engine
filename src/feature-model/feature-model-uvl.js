@@ -4,12 +4,20 @@ import Feature from "./feature.js";
 import { readJsonFromFile } from "../file-utils.js";
 import TYPE from "./feature-type.js";
 
+// `"my-feature"`: UVL writes the names that are not plain identifiers between double quotes; the quotes are not part of the name
+const unquote = (text) => text.replace(/^"([^"]*)"$/, "$1");
+
 export default class UVLFeatureModel {
   constructor(filePathUVL, components) {
     this.components = components;
     this.filePathUVL = filePathUVL;
     this.imports = [];
     this.fm = null;
+  }
+
+  // `{abstract, hidden}`: whether the attribute list has that key on its own (no value)
+  static hasAttribute(attributes, key) {
+    return new RegExp(`[{,]\\s*${key}\\s*[,}]`).test(attributes);
   }
 
   static getAliasImport(childImport) {
@@ -40,6 +48,11 @@ export default class UVLFeatureModel {
             });
             if (components != null) {
               let codePathImport = components[nameChildImport];
+              if (codePathImport == null) {
+                throw new Error(
+                  `The component "${nameChildImport}" is imported but is not in the components file`
+                );
+              }
               childImport = UVLFeatureModel.getUVLImports(
                 codePathImport + "/model.uvl",
                 components
@@ -68,7 +81,7 @@ export default class UVLFeatureModel {
     const listImports = tree.imports();
     if (listFeatures !== null) {
       const feature = listFeatures.feature();
-      this.fm = new FeatureModelSPL(feature.getChild(0).getText());
+      this.fm = new FeatureModelSPL(unquote(feature.getChild(0).getText()));
       this.getUVLFeatureChildren(feature.group(), this.fm, listImports, null);
     }
   }
@@ -103,7 +116,10 @@ export default class UVLFeatureModel {
         type = "mandatory";
         break;
       case group instanceof UVLJavaScriptParser.CardinalityGroupContext:
-        type = "or";
+        // `[1..1]` (or `[1]`) is exactly one of them: an alternative. The other ranges have no equivalent here: they stay an or
+        type = /^\[\s*1\s*(\.\.\s*1\s*)?\]$/.test(group.CARDINALITY().getText())
+          ? "alt"
+          : "or";
         break;
       default:
         console.log("Tipo de variable desconocido");
@@ -123,13 +139,19 @@ export default class UVLFeatureModel {
               const referenceContext = featureContext.getChild(0);
               if (referenceContext.getChildCount() == 1) {
                 const _group = featureContext.group();
+                const attributes = featureContext.attributes()?.getText() || "";
                 let newFeature = {
                   disabled: false,
                   mandatory: typeChild == "mandatory" ? true : false,
+                  abstract: UVLFeatureModel.hasAttribute(
+                    attributes,
+                    "abstract"
+                  ),
+                  hidden: UVLFeatureModel.hasAttribute(attributes, "hidden"),
                   name:
                     aliasImport != null
-                      ? aliasImport + "." + referenceContext.getText()
-                      : referenceContext.getText(),
+                      ? aliasImport + "." + unquote(referenceContext.getText())
+                      : unquote(referenceContext.getText()),
                 };
                 const _feature = Feature.fromUVL(newFeature, parent, typeFinal);
                 this.getUVLFeatureChildren(
@@ -197,7 +219,11 @@ export default class UVLFeatureModel {
                     Object.assign(this.components, comp);
                   }
                 } catch (error) {
-                  throw "Error reading the JSON file 'components.json':";
+                  throw new Error(
+                    `Error reading the JSON file '${codePathImport}/components.json': ${
+                      error.message ?? error
+                    }`
+                  );
                 }
               }
               if (_listFeatures !== null) {
@@ -254,13 +280,15 @@ export default class UVLFeatureModel {
         type = "eq";
         break;
       default:
-        console.log("Tipo de variable desconocido");
+        throw new Error(
+          `Unsupported UVL constraint: ${contraintContext.getText()}`
+        );
     }
     return type;
   }
 
   processDetailConstraints(constraint) {
-    let textParts = constraint.getText().split(".");
+    let textParts = unquote(constraint.getText()).split(".");
     if (textParts.length > 1) {
       textParts = this.imports.some(
         (importObj) => importObj.import === textParts[textParts.length - 2]
@@ -334,7 +362,7 @@ export default class UVLFeatureModel {
     result +=
       "\n" +
       "\t".repeat(tabCount) +
-      feature.name.trim() +
+      this.uvlName(feature.name.trim()) +
       this.readAttributes(feature);
     tabCount += 1;
     let mandatory = false;
@@ -358,11 +386,8 @@ export default class UVLFeatureModel {
 
   static readAttributes(feature) {
     const attributes = [];
-    if (feature.abstract) {
-      attributes.push("abstract");
-    } else if (feature.hidden) {
-      attributes.push("hidden");
-    }
+    if (feature.abstract) attributes.push("abstract");
+    if (feature.hidden) attributes.push("hidden");
     return attributes.length > 0 ? ` {${attributes.join(", ")}}` : "";
   }
 
@@ -396,10 +421,21 @@ export default class UVLFeatureModel {
   }
 
   static serializeConstraint(ctc) {
-    return ctc
-      .toString()
-      .replace(/\bOR\b/g, "|")
-      .replace(/\bAND\b/g, "&")
-      .replace(/\bNOT\b/g, "!");
+    if (ctc.feature !== undefined) return UVLFeatureModel.uvlName(ctc.feature);
+    if (ctc.constraint !== undefined) {
+      return "!" + UVLFeatureModel.serializeConstraint(ctc.constraint);
+    }
+    const first = UVLFeatureModel.serializeConstraint(ctc.first);
+    const second = UVLFeatureModel.serializeConstraint(ctc.second);
+    // UVL has no exclusive or
+    if (ctc.type === "alt")
+      return `((${first} | ${second}) & !(${first} & ${second}))`;
+    const symbol = { and: "&", or: "|" }[ctc.type] ?? ctc.symbol;
+    return `(${first} ${symbol} ${second})`;
+  }
+
+  // a name as UVL writes it: plain when it can be, else between double quotes
+  static uvlName(name) {
+    return /^[A-Za-z][A-Za-z0-9_.]*$/.test(name) ? name : `"${name}"`;
   }
 }
