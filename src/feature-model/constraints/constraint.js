@@ -6,6 +6,9 @@ export default class Constraint {
     return new FeatureConstraint(featureName);
   }
 
+  // eslint-disable-next-line no-unused-vars
+  select(helper) {}
+
   negated() {
     return new NegatedConstraint(this);
   }
@@ -93,6 +96,10 @@ class FeatureConstraint extends Constraint {
 
   evaluate(helper) {
     return helper.isAdded(this.feature);
+  }
+
+  select(helper) {
+    helper.add(this.feature);
   }
 
   toString() {
@@ -216,6 +223,11 @@ class AndConstraint extends BinaryConstraint {
     return this.first.evaluate(helper) && this.second.evaluate(helper);
   }
 
+  select(helper) {
+    this.first.select(helper);
+    this.second.select(helper);
+  }
+
   static fromJson(json) {
     return new AndConstraint(
       Constraint.fromJson(json.first),
@@ -269,9 +281,8 @@ class ImplicationConstraint extends BinaryConstraint {
 
     if (!result) {
       if (this.first.evaluate(helper)) {
-        if (this.second.constructor.name == "FeatureConstraint") {
-          helper.add(this.second.toString());
-        }
+        // what the consequent demands for sure is added: a feature, or all of a conjunction
+        this.second.select(helper);
         result = equivalentConstraint.evaluate(helper);
       }
     }

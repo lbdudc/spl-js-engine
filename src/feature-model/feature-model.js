@@ -248,8 +248,8 @@ export default class FeatureModel extends Feature {
     const featureSet = new Set(this._getFeaturesFromNames(selectedFeatures));
     let auxLenght = -1;
 
-    while (auxLenght != featureSet.length) {
-      auxLenght = featureSet.length;
+    while (auxLenght != featureSet.size) {
+      auxLenght = featureSet.size;
 
       featureSet.forEach((f) => {
         if (f.parent != null) {
