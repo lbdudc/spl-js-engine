@@ -22,7 +22,9 @@ export function spliceCip({ main, fragments, start, end }) {
   const source = normalize(main);
   const parts = fragments.map(normalize);
   const nameOf = (marker) =>
-    marker.substring(marker.indexOf(from) + from.length, marker.indexOf(to)).trim();
+    marker
+      .substring(marker.indexOf(from) + from.length, marker.indexOf(to))
+      .trim();
 
   let code = "";
   let cursor = 0;
@@ -57,4 +59,4 @@ export function spliceCip({ main, fragments, start, end }) {
   return code + source.slice(cursor);
 }
 
-const normalize = (text) => text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
+const normalize = (text) => text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");

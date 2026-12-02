@@ -17,7 +17,9 @@ test("puts the code between the two markers of a fragment where main has the mar
 
 test("takes the fragments in order, and only the code of the marker it fills", () => {
   const main = `${marker("a")}\n${marker("b")}\n`;
-  const first = `${marker("a")}\nA1\n${marker("a")}\n${marker("b")}\nB1\n${marker("b")}\n`;
+  const first = `${marker("a")}\nA1\n${marker("a")}\n${marker(
+    "b"
+  )}\nB1\n${marker("b")}\n`;
   const second = `${marker("b")}\nB2\n${marker("b")}\n`;
   const result = spliceCip({ main, fragments: [first, second], ...options });
   assert.ok(result.indexOf("A1") < result.indexOf("B1"));
@@ -27,12 +29,20 @@ test("takes the fragments in order, and only the code of the marker it fills", (
 
 test("drops a marker no fragment fills and ignores a fragment marker main does not have", () => {
   assert.strictEqual(
-    spliceCip({ main: `x\n${marker("nobody")}\ny\n`, fragments: [], ...options }),
+    spliceCip({
+      main: `x\n${marker("nobody")}\ny\n`,
+      fragments: [],
+      ...options,
+    }),
     "x\ny\n"
   );
   const unrelated = `${marker("other")}\nZ\n${marker("other")}\n`;
   assert.strictEqual(
-    spliceCip({ main: `x\n${marker("tip")}\ny\n`, fragments: [unrelated], ...options }),
+    spliceCip({
+      main: `x\n${marker("tip")}\ny\n`,
+      fragments: [unrelated],
+      ...options,
+    }),
     "x\ny\n"
   );
 });
@@ -44,7 +54,7 @@ test("matches a marker alone in its line whatever the line ends and BOM are", ()
     ...options,
   });
   const crlf = spliceCip({
-    main: `﻿a\r\n${marker("t")}\r\nb\r\n`,
+    main: `\uFEFFa\r\n${marker("t")}\r\nb\r\n`,
     fragments: [`${marker("t")}\r\nX\r\n${marker("t")}\r\n`],
     ...options,
   });
