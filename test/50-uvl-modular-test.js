@@ -814,3 +814,24 @@ test("an implication inside a disjunction still completes the selection", () => 
     "R",
   ]);
 });
+
+test("getUVLImports gives the folder each import was resolved to", () => {
+  const c = component("c", ["features", "\tCompC"]);
+  const b = component(
+    "b",
+    ["imports", "\tc", "features", "\tCompB"],
+    {},
+    {
+      "components.json": JSON.stringify({ c }),
+    }
+  );
+  const model = uvlModel(["imports", "\tb", "features", "\tR"]);
+  const imports = UVLFeatureModel.getUVLImports(model, { b });
+  assert.deepStrictEqual(
+    imports.map(({ name, dir }) => [name, dir]),
+    [
+      ["b", b],
+      ["c", c],
+    ]
+  );
+});

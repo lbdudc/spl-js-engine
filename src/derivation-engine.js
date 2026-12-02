@@ -385,8 +385,7 @@ export default class DerivationEngine {
   setComponents(featureModel, components) {
     const [mainName] = Object.keys(components);
     UVLFeatureModel.getUVLImports(featureModel, components).forEach(
-      ({ name }) => {
-        const codePath = components[name];
+      ({ name, dir: codePath }) => {
         const config = readJsonFromFile(path.join(codePath, "config.json"));
         // a config has one delimiter (`start`, `end`) or a list of them (`delimiter`) for its extensions
         this._registerDelimiters(config.delimiters, (extension, d) =>

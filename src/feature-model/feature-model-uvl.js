@@ -124,7 +124,10 @@ export default class UVLFeatureModel {
     return toUVL(featureModel);
   }
 
-  /** The imports of a model, and (when `components` is given) of the components it imports, depth first. */
+  /**
+   * The imports of a model, and (when `components` is given) of the components it imports, depth first; each one
+   * with the `dir` it was resolved to (through the `components.json` of the component that imports it).
+   */
   static getUVLImports(modelPath, components) {
     return importSpecs(parseModel(modelPath)).flatMap((spec) => {
       if (components == null) return [spec];
@@ -136,7 +139,7 @@ export default class UVLFeatureModel {
         );
       }
       return [
-        spec,
+        { ...spec, dir },
         ...UVLFeatureModel.getUVLImports(path.join(dir, "model.uvl"), {
           ...components,
           ...componentsOf(dir),
