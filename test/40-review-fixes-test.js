@@ -223,7 +223,7 @@ test("a UVL importing a component missing from the components map throws", async
   );
 });
 
-// the failed case is skipped: it leaks spl-cip-* (the throw happens before the .finally cleanup is attached)
+// the temporary folder of the code insertion points is gone, whether the generation worked or not
 const cipCleanup = (failed) => async () => {
   const d = tmpDir("cip");
   fs.writeFileSync(path.join(d, "config.json"), "{}");
@@ -279,4 +279,24 @@ test("ZipInput.get of a missing path rejects", async () => {
   const input = new ZipInput(await JSZip.loadAsync(zip), "code");
   assert.strictEqual(await input.get("a.txt"), "x");
   await assert.rejects(() => input.get("nope.txt"), /not found in the zip/);
+});
+
+test("generations that overlap on one engine give the same product", async () => {
+  const dir = "test/files/simpleSPLwithComponents";
+  const engine = await new DerivationEngine({
+    featureModel: `${dir}/model.uvl`,
+    components: {
+      componentA: `${dir}/componentA`,
+      componentB: `${dir}/componentB`,
+    },
+  });
+  const product = { features: ["featureA", "featureC"] };
+
+  const [first, second] = await Promise.all([
+    engine.generateZip(product),
+    engine.generateZip(product),
+  ]);
+
+  const html = (zip) => zip.file("index.html").async("string");
+  assert.strictEqual(await html(second), await html(first));
 });

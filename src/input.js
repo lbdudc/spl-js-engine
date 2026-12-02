@@ -102,8 +102,11 @@ export class LocalInput extends Input {
     main ? this.codePath.unshift(newCodePath) : this.codePath.push(newCodePath);
   }
 
-  removeCodePath(codePath) {
-    this.codePath = this.codePath.filter((p) => p !== codePath);
+  // a copy of this input that also reads `codePath`; the original is left as it is
+  withCodePath(codePath) {
+    const copy = Object.create(this);
+    copy.codePath = [...this.codePath, codePath];
+    return copy;
   }
 
   findFile(nameCip) {

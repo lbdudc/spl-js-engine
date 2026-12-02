@@ -207,9 +207,9 @@ export default class DerivationEngine {
 
     // the executor runs at once, and anything that throws still reaches the cleanup
     return new Promise((resolve) => {
-      if (tmpRoot) this._spliceCips(tmpRoot, processor);
+      const input = tmpRoot ? this._spliceCips(tmpRoot, processor) : this.input;
       resolve(
-        this.input.forEachCodeFile((fPath, fContent, isText) =>
+        input.forEachCodeFile((fPath, fContent, isText) =>
           isText
             ? generateFile(fPath, fContent)
             : output.add(fPath, fContent, true)
@@ -218,15 +218,14 @@ export default class DerivationEngine {
     })
       .then(() => output.get())
       .finally(() => {
-        if (!tmpRoot) return;
-        this.input.removeCodePath(path.join(tmpRoot, "code"));
-        fs.rmSync(tmpRoot, { recursive: true, force: true });
+        if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
       });
   }
 
   /**
-   * Code insertion points: splices each `*.cipmain.*` file with its `*.cip.*` fragments in `tmpRoot`, and adds the
-   * result to the code paths, where it takes the place of the files that were spliced.
+   * Code insertion points: splices each `*.cipmain.*` file with its `*.cip.*` fragments in `tmpRoot`.
+   * Returns the input of this generation: the code paths plus the spliced folder, which takes the place of the
+   * spliced files. It is a copy, so generations that overlap do not see each other's folder.
    */
   _spliceCips(tmpRoot, processor) {
     const tmpPath = tmpRoot + path.sep;
@@ -252,11 +251,11 @@ export default class DerivationEngine {
         outputTmp.add(file.replace("cipmain.", "").replace("./", ""), spliced);
       }
     });
-    this.input.addCodePath(path.join(tmpRoot, "code"));
+    return this.input.withCodePath(path.join(tmpRoot, "code"));
   }
 
   _prepareFeatures(productFeatures) {
-    // an object keeps `X` selected when `X.Y` is too, whatever the order
+    // no feature model (plain copy of the code): nothing to select
     if (!this.featureModel) return {};
     const features = {};
     this.featureModel.completeFeatureSelection(productFeatures).forEach((f) => {
@@ -265,6 +264,7 @@ export default class DerivationEngine {
         let current = features;
         keys.forEach((k, index) => {
           if (index === keys.length - 1) {
+            // an object (truthy) already says `X` is selected when `X.Y` is, whatever the order
             if (typeof current[k] !== "object") current[k] = true;
           } else {
             if (typeof current[k] !== "object") {
