@@ -100,10 +100,8 @@ function constraintText(constraint) {
 
   const first = constraintText(constraint.first);
   const second = constraintText(constraint.second);
-  // UVL has no xor
-  if (constraint.type === "alt") {
-    return `((${first} | ${second}) & !(${first} & ${second}))`;
-  }
+  // UVL has no xor: it is the negation of an equivalence (negation only checks the truth of its operand)
+  if (constraint.type === "alt") return `!(${first} <=> ${second})`;
   const symbol = { and: "&", or: "|" }[constraint.type] ?? constraint.symbol;
   return `(${first} ${symbol} ${second})`;
 }

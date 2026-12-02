@@ -166,7 +166,7 @@ test("toUVL writes an exclusive-or constraint with UVL operators", () => {
     },
     [{ type: "alt", first: "A", second: "my-c" }]
   );
-  assert.ok(fm.toUVL().includes('((A | "my-c") & !(A & "my-c"))'), fm.toUVL());
+  assert.ok(fm.toUVL().includes('!(A <=> "my-c")'), fm.toUVL());
 });
 
 test("a feature and its sub-feature both selected do not break the product spec", async () => {
@@ -504,4 +504,121 @@ test("a zip code path with a trailing slash selects its files", async () => {
   const seen = [];
   await new ZipInput(zip, "code/").forEachCodeFile((f) => seen.push(f));
   assert.deepStrictEqual(seen, ["a.txt"]);
+});
+
+suite("#Review fixes: code insertion points and components");
+beforeEach(removeTmpFolder);
+afterEach(removeTmpFolder);
+
+const CIP_CONFIG = JSON.stringify({
+  delimiters: [{ extension: ["cip"], start: "/*→", end: "←*/" }],
+});
+
+// a component folder with a model, a config and the files of its code folder
+const cipComponent = (name, files, config = CIP_CONFIG) => {
+  const d = tmpDir(name);
+  fs.writeFileSync(path.join(d, "config.json"), config);
+  Object.entries(files).forEach(([f, c]) => {
+    fs.mkdirSync(path.dirname(path.join(d, "code", f)), { recursive: true });
+    fs.writeFileSync(path.join(d, "code", f), c);
+  });
+  fs.writeFileSync(
+    path.join(d, "root.uvl"),
+    "imports\n\tcomp\nfeatures\n\tRoot\n\t\toptional\n\t\t\tcomp.C\n"
+  );
+  fs.writeFileSync(
+    path.join(d, "model.uvl"),
+    "features\n\tC\n\t\toptional\n\t\t\tA\n"
+  );
+  return d;
+};
+const cipEngine = (d) =>
+  new DerivationEngine({
+    featureModel: path.join(d, "root.uvl"),
+    components: { comp: d },
+  });
+const text = async (zip, f) => zip.file(f).async("string");
+
+test("the marker is replaced in the file name, not in a folder name", async () => {
+  const d = cipComponent("cipdir", {
+    "cipmain.assets/View.cipmain.html": "a\n/*→ p ←*/\nz\n",
+    "cipmain.assets/View.cip.html": "/*→ p ←*/\nmid\n/*→ p ←*/\n",
+  });
+  const zip = await (await cipEngine(d)).generateZip({ features: ["A"] });
+  assert.strictEqual(
+    await text(zip, "cipmain.assets/View.html"),
+    "a\nmid\nz\n"
+  );
+});
+
+test("a fragment is only matched by its whole relative path", async () => {
+  const d = cipComponent("cipexact", {
+    "x.cipmain.js": "a\n/*→ p ←*/\nz\n",
+    "sub/code/x.cip.js": "/*→ p ←*/\nnested\n/*→ p ←*/\n",
+  });
+  const zip = await (await cipEngine(d)).generateZip({ features: ["A"] });
+  assert.strictEqual(await text(zip, "x.js"), "a\nz\n");
+});
+
+test("two blocks of one marker in a fragment are inserted once each", async () => {
+  const { spliceCip } = await import("../src/index.js");
+  const out = spliceCip({
+    main: "a\n/*→ p ←*/\nz\n",
+    fragments: ["/*→ p ←*/\none\n/*→ p ←*/\nmid\n/*→ p ←*/\ntwo\n/*→ p ←*/\n"],
+    start: "/*→",
+    end: "←*/",
+  });
+  assert.strictEqual(out, "a\none\ntwo\nz\n");
+});
+
+test("a list of delimiters for the cip extension splices too", async () => {
+  const d = cipComponent(
+    "ciplist",
+    {
+      "x.cipmain.js": "a\n/*→ p ←*/\nz\n",
+      "x.cip.js": "/*→ p ←*/\nhere\n/*→ p ←*/\n",
+    },
+    JSON.stringify({
+      delimiters: [
+        { extension: ["cip"], delimiter: [{ start: "/*→", end: "←*/" }] },
+      ],
+    })
+  );
+  const zip = await (await cipEngine(d)).generateZip({ features: ["A"] });
+  assert.strictEqual(await text(zip, "x.js"), "a\nhere\nz\n");
+});
+
+test("a plain model replaces the components of the previous one", async () => {
+  const d = cipComponent("cipswap", { "a.txt": "from the component\n" });
+  const engine = await cipEngine(d);
+  assert.ok(engine.input.codePath.length > 1);
+
+  engine.setFeatureModel({
+    featureModel: {
+      struct: { name: "Plain", type: "and", features: [{ name: "F" }] },
+    },
+  });
+
+  assert.strictEqual(engine.components, false);
+  assert.strictEqual(engine.input.codePath.length, 1);
+  assert.strictEqual(engine.templateEngine.delimiters.cip, undefined);
+});
+
+test("validate analyses the spliced code, not the fragments", async () => {
+  const d = cipComponent(
+    "cipvalidate",
+    {
+      "x.cipmain.js": "a\n/*→ p ←*/\nz\n",
+      "x.cip.js":
+        "/*→ p ←*/\nhere\n/*→ p ←*/\n/*→ q ←*/\n/*% data.only.fragment %*/\n/*→ q ←*/\n",
+    },
+    JSON.stringify({
+      delimiters: [
+        { extension: ["cip"], start: "/*→", end: "←*/" },
+        { extension: ["js"], start: "/*%", end: "%*/" },
+      ],
+    })
+  );
+  const report = await (await cipEngine(d)).analyseAnnotations();
+  assert.deepStrictEqual(report.checkAnnotatedDataConsistency({}).surplus, []);
 });

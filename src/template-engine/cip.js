@@ -25,6 +25,7 @@ export function spliceCip({ main, fragments, start, end }) {
       } else {
         code +=
           fragment.slice(first.index + first[0].length, mark.index) + "\n";
+        first = null;
       }
     }
     return code;

@@ -31,6 +31,12 @@ const CIP_DELIMITER = "cip";
 const CIP_MAIN_FILE = /\.cipmain(\.|$)/;
 const CIP_FILE = /\.cip(main)?(\.|$)/;
 const isCipFile = (fPath) => CIP_FILE.test(getFileName(fPath));
+// `dir/x.cipmain.html` -> `dir/x.cip.html` / `dir/x.html`: the marker is the one of the file, not of a folder
+const inFileName = (fPath, replacement) =>
+  path.join(
+    path.dirname(fPath),
+    path.basename(fPath).replace(/\.cipmain(\.|$)/, replacement)
+  );
 const hasContent = (content) =>
   Boolean(content) && (typeof content != "string" || content.trim() !== "");
 
@@ -282,7 +288,7 @@ export default class DerivationEngine {
 
       // `fPath` is `code/<file>`, relative to the `__cip__` folder of its code path
       const file = fPath;
-      const fragments = inputCip.findFile(file.replace("cipmain", "cip"));
+      const fragments = inputCip.findFile(inFileName(file, ".cip$1"));
       const spliced = processor.process_cpi(
         fContent,
         CIP_DELIMITER,
@@ -290,7 +296,7 @@ export default class DerivationEngine {
         fragments
       );
       if (hasContent(spliced)) {
-        outputTmp.add(file.replace("cipmain.", "").replace("./", ""), spliced);
+        outputTmp.add(inFileName(file, "$1"), spliced);
       }
     });
     return this.input.withCodePath(path.join(tmpRoot, "code"));
@@ -328,6 +334,9 @@ export default class DerivationEngine {
 
   setFeatureModel(featureModel, components) {
     if (!featureModel) throw "feature model must be provided";
+
+    // the components of a previous model are not the ones of this model
+    this._clearComponents();
 
     // a UVL model is a path: it can import components, which need their own folders
     if (typeof featureModel == "string" && featureModel.endsWith("uvl")) {
@@ -371,18 +380,56 @@ export default class DerivationEngine {
     const report = new AnalysisReport(this.featureModel);
     const analyser = this.templateEngine.createAnalyser();
 
-    return this.input
-      .forEachCodeFile((fPath, fContent, isText) => {
-        if (!isText) return;
-        return report.addAnalysis(
-          fPath,
-          analyser.analyse(fContent, getExtension(fPath))
-        );
-      })
-      .then(() => report);
+    // with components, the code is what generation reads: the code insertion points spliced, without the fragments
+    const tmpRoot = this.components
+      ? fs.mkdtempSync(path.join(os.tmpdir(), "spl-cip-"))
+      : null;
+    return new Promise((resolve) => {
+      const input = tmpRoot
+        ? this._spliceCips(tmpRoot, this.templateEngine.createProcessor({}, {}))
+        : this.input;
+      resolve(
+        input.forEachCodeFile((fPath, fContent, isText) => {
+          if (!isText || (tmpRoot && isCipFile(fPath))) return;
+          return report.addAnalysis(
+            fPath,
+            analyser.analyse(fContent, getExtension(fPath))
+          );
+        })
+      );
+    })
+      .then(() => report)
+      .finally(() => {
+        if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
+      });
+  }
+
+  // what the input and the delimiters were before the components of a model were added to them
+  _clearComponents() {
+    this.components = false;
+    if (!this._base) return;
+    this.input.codePath = this._base.codePath;
+    this.input.handledExtensions = this._base.handledExtensions;
+    this.templateEngine.delimiters = this._base.delimiters;
+    this._base = null;
+  }
+
+  _saveBase() {
+    const delimiters = this.templateEngine.delimiters;
+    this._base = {
+      codePath: [...this.input.codePath],
+      handledExtensions: [...this.input.handledExtensions],
+      delimiters: Object.fromEntries(
+        Object.entries(delimiters).map(([k, v]) => [
+          k,
+          Array.isArray(v) ? [...v] : v,
+        ])
+      ),
+    };
   }
 
   setComponents(featureModel, components) {
+    this._saveBase();
     const [mainName] = Object.keys(components);
     UVLFeatureModel.getUVLImports(featureModel, components).forEach(
       ({ name, dir: codePath }) => {

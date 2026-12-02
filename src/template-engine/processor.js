@@ -57,8 +57,12 @@ export default class Processor extends Engine {
   }
 
   process_cpi(str, ext, context, contentCipList) {
-    const { start, end } = this.getDelimiter(ext);
-    return spliceCip({ main: str, fragments: contentCipList, start, end });
+    // one delimiter or a list of them: each one splices its own markers
+    return this.getDelimiters(ext).reduce(
+      (main, { start, end }) =>
+        spliceCip({ main, fragments: contentCipList, start, end }),
+      str
+    );
   }
 }
 

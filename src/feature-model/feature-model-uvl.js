@@ -117,6 +117,8 @@ export default class UVLFeatureModel {
     this.components = components;
     // the components already read: `{ import, alias }`
     this.imports = [];
+    // the folders the components gave, for an import the model has no folder for
+    this.discovered = {};
     this.fm = null;
   }
 
@@ -128,22 +130,28 @@ export default class UVLFeatureModel {
    * The imports of a model, and (when `components` is given) of the components it imports, depth first; each one
    * with the `dir` it was resolved to (through the `components.json` of the component that imports it).
    */
-  static getUVLImports(modelPath, components) {
+  static getUVLImports(modelPath, components, discovered = {}) {
     return importSpecs(parseModel(modelPath)).flatMap((spec) => {
       if (components == null) return [spec];
 
-      const dir = components[spec.name];
+      // the map of the model first; else a folder a component already gave
+      const dir = components[spec.name] ?? discovered[spec.name];
       if (dir == null) {
         throw new Error(
           `The component "${spec.name}" is imported but is not in the components file`
         );
       }
+      const own = componentsOf(dir);
+      Object.entries(own).forEach(([name, folder]) => {
+        discovered[name] ??= folder;
+      });
       return [
         { ...spec, dir },
-        ...UVLFeatureModel.getUVLImports(path.join(dir, "model.uvl"), {
-          ...components,
-          ...componentsOf(dir),
-        }),
+        ...UVLFeatureModel.getUVLImports(
+          path.join(dir, "model.uvl"),
+          { ...components, ...own },
+          discovered
+        ),
       ];
     });
   }
@@ -168,6 +176,7 @@ export default class UVLFeatureModel {
     this.readGroups(root.group(), this.fm, {
       imports: importSpecs(tree),
       alias: null,
+      components: this.components,
     });
   }
 
@@ -176,8 +185,15 @@ export default class UVLFeatureModel {
    * (null for the model being read), which prefixes the names of its features.
    */
   readGroups(groups, parent, scope) {
-    for (const group of groups) {
-      const { type, mandatory } = groupKind(group);
+    // a feature has one relation for its children (and, or, alt) and each child can be mandatory
+    const kinds = groups.map(groupKind);
+    if (new Set(kinds.map((k) => k.type)).size > 1) {
+      throw new Error(
+        `The feature "${parent.name}" has groups of different kinds, which the engine cannot represent`
+      );
+    }
+    for (const [index, group] of groups.entries()) {
+      const { type, mandatory } = kinds[index];
       for (const featureContext of featuresIn(group)) {
         const reference = featureContext.getChild(0);
         if (reference.getChildCount() === 1) {
@@ -218,31 +234,39 @@ export default class UVLFeatureModel {
     const featureName = reference.getChild(2).getText().trim();
 
     for (const spec of scope.imports) {
-      const dir = this.components[spec.name];
+      const dir = scope.components[spec.name] ?? this.discovered[spec.name];
       if (dir == null) continue;
 
       const tree = parseModel(path.join(dir, "model.uvl"));
       const alias = spec.alias ?? namespaceOf(tree);
       const isUsed = spec.name === usedName || alias === usedName;
-      if (!isUsed || this.isImported(usedName)) continue;
+      // a component is read once, whichever scope or name reaches it
+      if (!isUsed || this.imports.some((i) => i.dir === dir)) continue;
 
-      this.imports.push({ import: spec.name, alias });
-      this.addNestedComponents(dir, tree);
-      this.readComponentRoot(tree, featureName, alias, parent, group);
+      this.imports.push({ import: spec.name, alias, dir });
+      this.readComponentRoot(
+        tree,
+        featureName,
+        alias,
+        parent,
+        group,
+        this.nestedComponents(dir, tree, scope.components)
+      );
     }
   }
 
-  isImported(name) {
-    return this.imports.some((i) => i.import === name || i.alias === name);
-  }
-
-  // a component that imports others brings the folders of them in its `components.json`
-  addNestedComponents(dir, tree) {
-    if (tree.imports() === null) return;
+  // a component that imports others brings the folders of them in its `components.json`: they are the ones of its
+  // own scope, the map of the model that imports it stays as it is
+  nestedComponents(dir, tree, components) {
+    if (tree.imports() === null) return components;
 
     const file = path.join(dir, "components.json");
     try {
-      Object.assign(this.components, readJsonFromFile(file));
+      const own = readJsonFromFile(file);
+      Object.entries(own).forEach(([name, folder]) => {
+        this.discovered[name] ??= folder;
+      });
+      return { ...components, ...own };
     } catch (error) {
       throw new Error(
         `Error reading the JSON file '${file}': ${error.message ?? error}`
@@ -250,12 +274,16 @@ export default class UVLFeatureModel {
     }
   }
 
-  readComponentRoot(tree, featureName, alias, parent, group) {
+  readComponentRoot(tree, featureName, alias, parent, group, components) {
     const features = tree.features();
     if (features === null) return;
 
     const root = features.feature();
-    if (root.getChild(0).getText() !== featureName) return;
+    if (root.getChild(0).getText() !== featureName) {
+      throw new Error(
+        `The component "${alias}" has no feature "${featureName}" as its root`
+      );
+    }
 
     const feature = Feature.fromUVL(
       {
@@ -269,6 +297,7 @@ export default class UVLFeatureModel {
     this.readGroups(root.group(), feature, {
       imports: importSpecs(tree),
       alias,
+      components,
     });
     this.readConstraints(tree, alias);
   }

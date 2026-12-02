@@ -270,6 +270,15 @@ class OrConstraint extends BinaryConstraint {
     return this.first.holds(helper) || this.second.holds(helper);
   }
 
+  // a plain disjunction (`B | C`) stays undecided; an implication in it (`(B => C) | D`) still completes itself
+  select(helper) {
+    [this.first, this.second]
+      .filter(
+        (c) => c instanceof ImplicationConstraint || c instanceof OrConstraint
+      )
+      .forEach((c) => c.select(helper));
+  }
+
   static fromJson(json) {
     return new OrConstraint(
       Constraint.fromJson(json.first),

@@ -111,7 +111,7 @@ export class LocalInput extends Input {
         codePath,
         (fPath, isFolder) => {
           if (isFolder) return;
-          if (fPath.endsWith(nameCip)) {
+          if (path.relative(codePath, fPath) === nameCip) {
             const isText = this.fileIsText(fPath);
             contentCip.push(readFile(fPath, !isText));
           }

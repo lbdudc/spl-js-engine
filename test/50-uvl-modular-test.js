@@ -835,3 +835,174 @@ test("getUVLImports gives the folder each import was resolved to", () => {
     ]
   );
 });
+
+const tree = (extra = []) => [
+  "features",
+  "\tR",
+  "\t\toptional",
+  "\t\t\tA",
+  "\t\t\tB",
+  "\t\t\tC",
+  "\t\t\tP",
+  "\t\t\t\tmandatory",
+  "\t\t\t\t\tX",
+  ...extra,
+];
+
+test("rules are checked once the tree and the rules agree on the selection", () => {
+  // `A => X` adds X, whose parent P then needs `P => B`, which satisfies `B | C`
+  const fm = read([
+    ...tree(),
+    "constraints",
+    "\tA => X",
+    "\tP => B",
+    "\tB | C",
+  ]);
+  assert.deepStrictEqual(fm.completeFeatureSelection(["A"]).sort(), [
+    "A",
+    "B",
+    "P",
+    "R",
+    "X",
+  ]);
+});
+
+test("a rule that is not met still fails", () => {
+  const fm = read([...tree(), "constraints", "\tB | C"]);
+  assert.throws(() => fm.completeFeatureSelection(["A"]), /not met/);
+});
+
+test("an implication in a disjunctive consequent completes, a plain disjunction does not", () => {
+  const fm = read([
+    "features",
+    "\tR",
+    "\t\toptional",
+    "\t\t\tA",
+    "\t\t\tB",
+    "\t\t\tC",
+    "\t\t\tD",
+    "constraints",
+    "\tA => ((B => C) | D)",
+  ]);
+  assert.deepStrictEqual(fm.completeFeatureSelection(["A", "B"]).sort(), [
+    "A",
+    "B",
+    "C",
+    "R",
+  ]);
+  const plain = read([
+    "features",
+    "\tR",
+    "\t\toptional",
+    "\t\t\tA",
+    "\t\t\tB",
+    "\t\t\tC",
+    "constraints",
+    "\tA => (B | C)",
+  ]);
+  assert.throws(() => plain.completeFeatureSelection(["A"]), /not met/);
+});
+
+test("the same feature with another case is one feature for the selection", () => {
+  const fm = read([...tree(), "constraints", "\tA => X"]);
+  assert.deepStrictEqual(
+    fm.completeFeatureSelection(["a", "A", "R"]).sort(),
+    ["A", "P", "R", "X"].sort()
+  );
+});
+
+test("an exported exclusive-or keeps its meaning when it is read again", () => {
+  const fm = FeatureModel.fromJson({
+    featureModel: {
+      struct: {
+        name: "R",
+        type: "and",
+        features: [{ name: "A" }, { name: "B" }, { name: "C" }],
+      },
+      constraints: [
+        {
+          type: "alt",
+          first: { type: "implies", first: "A", second: "B" },
+          second: "C",
+        },
+      ],
+    },
+  });
+  const again = read(fm.toUVL().split("\n"));
+  assert.throws(() => fm.completeFeatureSelection(["A"]));
+  assert.throws(() => again.completeFeatureSelection(["A"]));
+});
+
+test("groups of different kinds under one feature are rejected", () => {
+  assert.throws(
+    () =>
+      read([
+        "features",
+        "\tR",
+        "\t\talternative",
+        "\t\t\tA",
+        "\t\t\tB",
+        "\t\toptional",
+        "\t\t\tC",
+      ]),
+    /groups of different kinds/
+  );
+  // mandatory and optional children are both `and` with a flag
+  read([
+    "features",
+    "\tR",
+    "\t\tmandatory",
+    "\t\t\tA",
+    "\t\toptional",
+    "\t\t\tB",
+  ]);
+});
+
+test("a reference to a feature that is not the root of the component is an error", () => {
+  const a = component("a", ["features", "\tCompA"]);
+  assert.throws(
+    () =>
+      read(
+        ["imports", "\ta", "features", "\tR", "\t\toptional", "\t\t\ta.Typo"],
+        { a }
+      ),
+    /has no feature "Typo"/
+  );
+});
+
+test("the components of a component do not change the map of the model", () => {
+  const inner = component("inner", ["features", "\tInnerRoot"]);
+  const other = component("other", ["features", "\tOtherRoot"]);
+  const a = component(
+    "a",
+    [
+      "imports",
+      "\tx",
+      "features",
+      "\tCompA",
+      "\t\toptional",
+      "\t\t\tx.InnerRoot",
+    ],
+    {},
+    {
+      "components.json": JSON.stringify({ x: inner }),
+    }
+  );
+  const components = { a, x: other };
+  const fm = read(
+    [
+      "imports",
+      "\ta",
+      "\tx",
+      "features",
+      "\tR",
+      "\t\toptional",
+      "\t\t\ta.CompA",
+      "\t\t\tx.OtherRoot",
+    ],
+    components
+  );
+  assert.deepStrictEqual(components, { a, x: other });
+  assert.ok(fm.exists("OtherRoot"));
+  assert.ok(fm.exists("InnerRoot"));
+});
