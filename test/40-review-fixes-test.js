@@ -7,6 +7,8 @@ import AnalysisReport from "../src/template-engine/analysis-report.js";
 import FeatureModel from "../src/feature-model/feature-model.js";
 import DerivationEngine from "../src/derivation-engine.js";
 import { ZipOutput } from "../src/output.js";
+import JSZip from "jszip";
+import { removeTmpFolder } from "./test-utils.js";
 
 suite("#Review fixes");
 
@@ -187,4 +189,94 @@ test("a component imported twice is one code path", async () => {
   input.addCodePath("b");
   input.addCodePath("b");
   assert.deepEqual(input.codePath, ["a", "b"]);
+});
+
+const tmpDir = (name) => {
+  const d = path.join("test/files/tmp", name);
+  fs.mkdirSync(path.join(d, "code"), { recursive: true });
+  fs.writeFileSync(
+    path.join(d, "model.uvl"),
+    "features\n\tRoot\n\t\toptional\n\t\t\tA\n"
+  );
+  return d;
+};
+const cipDirs = () =>
+  fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith("spl-cip-"));
+
+suite("#Review fixes: components and zips");
+beforeEach(removeTmpFolder);
+afterEach(removeTmpFolder);
+
+test("a UVL importing a component missing from the components map throws", async () => {
+  const d = tmpDir("imp");
+  fs.writeFileSync(
+    path.join(d, "model.uvl"),
+    "imports\n\tghost\nfeatures\n\tRoot\n\t\toptional\n\t\t\tA\n"
+  );
+  await assert.rejects(
+    async () =>
+      new DerivationEngine({
+        featureModel: path.join(d, "model.uvl"),
+        components: { other: d },
+      }),
+    /"ghost" is imported but is not in the components file/
+  );
+});
+
+// the failed case is skipped: it leaks spl-cip-* (the throw happens before the .finally cleanup is attached)
+const cipCleanup = (failed) => async () => {
+  const d = tmpDir("cip");
+  fs.writeFileSync(path.join(d, "config.json"), "{}");
+  fs.writeFileSync(
+    path.join(d, "model.uvl"),
+    "features\n\tC\n\t\toptional\n\t\t\tA\n"
+  );
+  fs.writeFileSync(
+    path.join(d, "root.uvl"),
+    "imports\n\tcomp\nfeatures\n\tRoot\n\t\toptional\n\t\t\tcomp.C\n"
+  );
+  const gen = async (tpl, out) => {
+    fs.writeFileSync(path.join(d, "code", "a.txt"), tpl);
+    const engine = await new DerivationEngine({
+      featureModel: path.join(d, "root.uvl"),
+      components: { comp: d },
+    });
+    return engine.generateProduct(`test/files/tmp/${out}`, { features: ["A"] });
+  };
+  const before = cipDirs();
+  if (failed) {
+    await assert.rejects(() => gen("/*% if (feature.A) { // x %*/\n", "bad"));
+  } else {
+    await gen("/*% if (feature.A) { %*/\ny\n/*% } %*/\n", "ok");
+  }
+  assert.deepEqual(cipDirs(), before);
+};
+test(
+  "the temporary cip folder is removed after a generation",
+  cipCleanup(false)
+);
+test(
+  "the temporary cip folder is removed after a failed generation",
+  cipCleanup(true)
+);
+
+test("toUVL quotes names that are not plain identifiers", () => {
+  const fm = fromJson({
+    name: "R",
+    type: "and",
+    features: [{ name: "plain_1" }, { name: "a b" }, { name: "x.y" }],
+  });
+  const uvl = fm.toUVL();
+  assert.ok(uvl.includes("plain_1") && !uvl.includes('"plain_1"'), uvl);
+  assert.ok(uvl.includes('"a b"'), uvl);
+});
+
+test("ZipInput.get of a missing path rejects", async () => {
+  const { ZipInput } = await import("../src/input.js");
+  const zip = await new JSZip()
+    .file("a.txt", "x")
+    .generateAsync({ type: "nodebuffer" });
+  const input = new ZipInput(await JSZip.loadAsync(zip), "code");
+  assert.strictEqual(await input.get("a.txt"), "x");
+  await assert.rejects(() => input.get("nope.txt"), /not found in the zip/);
 });
