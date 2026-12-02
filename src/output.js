@@ -17,9 +17,11 @@ export class ZipOutput extends Output {
     this.texts = new Map();
   }
 
+  // the names of a zip use `/`, whatever the system of the paths
   add(fPath, fContent, bin) {
-    this.zip.file(fPath, fContent);
-    if (!bin && typeof fContent === "string") this.texts.set(fPath, fContent);
+    const name = fPath.replace(/\\/g, "/");
+    this.zip.file(name, fContent);
+    if (!bin && typeof fContent === "string") this.texts.set(name, fContent);
   }
 
   get() {
@@ -27,13 +29,14 @@ export class ZipOutput extends Output {
   }
 
   fileExists(fPath) {
-    return this.zip.file(fPath) != null;
+    return this.zip.file(fPath.replace(/\\/g, "/")) != null;
   }
 
   append(fPath, fContent) {
-    const text = (this.texts.get(fPath) || "") + fContent;
-    this.zip.file(fPath, text);
-    this.texts.set(fPath, text);
+    const name = fPath.replace(/\\/g, "/");
+    const text = (this.texts.get(name) || "") + fContent;
+    this.zip.file(name, text);
+    this.texts.set(name, text);
   }
 }
 

@@ -36,8 +36,10 @@ export function spliceCip({ main, fragments, start, end }) {
   let cursor = 0;
   for (const marker of markers(source)) {
     const before = source.slice(cursor, marker.index);
-    // the marker took the line break before it: put it back, unless the marker is the very start of the text
-    code += cursor === 0 && before === "" ? "" : before + "\n";
+    // the marker took the line break before it: put it back, unless the marker is the very first line of the text
+    const isFirstLine =
+      cursor === 0 && before === "" && !marker[0].startsWith("\n");
+    code += isFirstLine ? "" : before + "\n";
     code += parts.map((part) => codeOf(part, nameOf(marker))).join("");
     cursor = marker.index + marker[0].length;
   }

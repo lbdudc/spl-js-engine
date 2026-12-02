@@ -93,7 +93,7 @@ test("an or group needs at least one feature, an alternative group exactly one",
   assert.throws(() => altFm.completeFeatureSelection(["A", "B"]));
 });
 
-test("cardinality [1..1] and [1] are alternatives, [1..3] and [2..2] are ors", () => {
+test("cardinality [1..1] and [1] are alternatives, [1..*] is an or, other bounds are rejected", () => {
   const type = (card) =>
     read([
       "features",
@@ -105,8 +105,9 @@ test("cardinality [1..1] and [1] are alternatives, [1..3] and [2..2] are ors", (
     ]).type.toLowerCase();
   assert.strictEqual(type("[1..1]"), "alt");
   assert.strictEqual(type("[1]"), "alt");
-  assert.strictEqual(type("[1..3]"), "or");
-  assert.strictEqual(type("[2..2]"), "or");
+  assert.strictEqual(type("[1..*]"), "or");
+  assert.throws(() => type("[1..3]"), /Unsupported UVL group cardinality/);
+  assert.throws(() => type("[2..2]"), /Unsupported UVL group cardinality/);
 });
 
 test("nested groups of different kinds", () => {
@@ -434,7 +435,7 @@ test("constraints reference component features by alias or by component name", (
     ],
     { a }
   );
-  assert.deepStrictEqual(constraints(fm), ["(O => al.X)", "(X => O)"]);
+  assert.deepStrictEqual(constraints(fm), ["(O => al.X)", "(al.X => O)"]);
   assert.ok(fm.completeFeatureSelection(["O"]).includes("al.X"));
 });
 
@@ -459,7 +460,7 @@ test("constraints of the component model are read too", () => {
     ],
     { a }
   );
-  assert.deepStrictEqual(constraints(fm), ["(X => Y)"]);
+  assert.deepStrictEqual(constraints(fm), ["(al.X => al.Y)"]);
 });
 
 test("a component that imports another brings its folder through components.json", () => {
@@ -712,4 +713,86 @@ test("a marker on the first line of the main file leaves no blank line", async (
   });
   await engine.generateProduct(`${TMP}/out`, {});
   assert.strictEqual(readFile(`${TMP}/out/x.js`), "a1\nb1\n");
+});
+
+test("an imported root keeps the group it is written in", () => {
+  const a = component("a", ["features", "\tCompA", "\t\toptional", "\t\t\tX"]);
+  const b = component("b", ["features", "\tCompB"]);
+  const fm = read(
+    [
+      "imports",
+      "\ta as al",
+      "\tb as bb",
+      "features",
+      "\tR",
+      "\t\talternative",
+      "\t\t\ta.CompA",
+      "\t\t\tb.CompB",
+    ],
+    { a, b }
+  );
+  assert.strictEqual(fm.get("R").type.toLowerCase(), "alt");
+  assert.throws(() => fm.completeFeatureSelection(["al.CompA", "bb.CompB"]));
+
+  const mandatory = read(
+    [
+      "imports",
+      "\ta as al",
+      "features",
+      "\tR",
+      "\t\tmandatory",
+      "\t\t\ta.CompA",
+    ],
+    { a }
+  );
+  assert.ok(mandatory.completeFeatureSelection(["R"]).includes("al.CompA"));
+});
+
+test("an attribute value that looks like a flag is not a flag", () => {
+  const fm = read([
+    "features",
+    "\tR",
+    "\t\toptional",
+    "\t\t\tA {note 'x,abstract,y'}",
+    "\t\t\tB {abstract true}",
+    "\t\t\tC {hidden, abstract}",
+  ]);
+  assert.ok(!fm.get("A").abstract);
+  assert.ok(!fm.get("B").abstract);
+  assert.ok(fm.get("C").abstract && fm.get("C").hidden);
+});
+
+test("a negated implication does not add features", () => {
+  const fm = read([
+    "features",
+    "\tR",
+    "\t\toptional",
+    "\t\t\tA",
+    "\t\t\tB",
+    "\t\t\tC",
+    "constraints",
+    "\t!(A => (B & C))",
+  ]);
+  assert.throws(() => fm.completeFeatureSelection(["A", "B", "C"]));
+  assert.deepStrictEqual(fm.completeFeatureSelection(["A"]).sort(), ["A", "R"]);
+});
+
+test("rules that complete each other do not depend on their order", () => {
+  const fm = read([
+    "features",
+    "\tR",
+    "\t\toptional",
+    "\t\t\tA",
+    "\t\t\tB",
+    "\t\t\tC",
+    "constraints",
+    "\tB => C",
+    "\tA => B",
+  ]);
+  assert.deepStrictEqual(fm.completeFeatureSelection(["A"]).sort(), [
+    "A",
+    "B",
+    "C",
+    "R",
+  ]);
 });

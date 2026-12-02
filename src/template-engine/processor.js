@@ -14,14 +14,22 @@ export default class Processor extends Engine {
 
     // an extension has one delimiter or several: every annotation of all of them, in the order of the text
     const matches = this.getDelimiters(ext)
-      .flatMap((delimiter) => [...str.matchAll(delimiter.regular)])
-      .sort((a, b) => a.index - b.index);
+      .flatMap((delimiter) =>
+        [...str.matchAll(delimiter.regular)].map((match) => ({
+          match,
+          // where the annotation itself starts, after the line break or spaces the match can take before it
+          token: match.index + match[0].indexOf(delimiter.start),
+        }))
+      )
+      .sort((a, b) => a.match.index - b.match.index);
 
-    for (const match of matches) {
+    for (const { match, token } of matches) {
       // an annotation that two delimiters (or one twice) both found is only one
-      if (match.index < cursor) continue;
-      code += _newLine(str.slice(cursor, match.index));
-      if (match[1] === "\n") {
+      if (token < cursor) continue;
+      // the line break before the annotation can be the one the previous annotation took
+      const shared = match.index < cursor;
+      if (!shared) code += _newLine(str.slice(cursor, match.index));
+      if (match[1] === "\n" && !shared) {
         // javascriptExpression is 'full-line' and starts at
         // beginning of line, we should add the newline taken by regexp
         code += 'lines.push("\\n");\n';

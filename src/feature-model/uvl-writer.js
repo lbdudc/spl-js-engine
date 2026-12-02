@@ -7,9 +7,40 @@ const RELATION = {
   [TYPE.OR]: "or",
 };
 
-// plain when it can be, else in double quotes
+const RESERVED = new Set([
+  "Arithmetic",
+  "Boolean",
+  "Integer",
+  "Real",
+  "String",
+  "Type",
+  "alternative",
+  "as",
+  "avg",
+  "cardinality",
+  "ceil",
+  "constraint",
+  "constraints",
+  "false",
+  "features",
+  "floor",
+  "imports",
+  "include",
+  "len",
+  "mandatory",
+  "namespace",
+  "optional",
+  "or",
+  "sum",
+  "true",
+]);
+
+// plain when it can be, else in double quotes. The prefixed name of a component feature (`alias.Feature`) is written
+// as it is: the UVL is the flattened model, without the imports of the components
 export const uvlName = (name) =>
-  /^[A-Za-z][A-Za-z0-9_.]*$/.test(name) ? name : `"${name}"`;
+  /^[A-Za-z][A-Za-z0-9_.]*$/.test(name) && !RESERVED.has(name)
+    ? name
+    : `"${name}"`;
 
 export function toUVL(featureModel) {
   return [
@@ -28,7 +59,7 @@ export function toUVL(featureModel) {
  */
 function featureLines(feature, depth) {
   const lines = [
-    "\t".repeat(depth) + uvlName(feature.name.trim()) + attributes(feature),
+    "\t".repeat(depth) + uvlName(feature.name) + attributes(feature),
   ];
 
   feature.features.forEach((child, index) => {

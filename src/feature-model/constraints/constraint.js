@@ -8,6 +8,11 @@ export default class Constraint {
 
   select() {}
 
+  // whether the constraint is true for the selection, without adding any feature (`evaluate` can complete it)
+  holds(helper) {
+    return this.evaluate(helper);
+  }
+
   negated() {
     return new NegatedConstraint(this);
   }
@@ -142,7 +147,12 @@ class NegatedConstraint extends Constraint {
   }
 
   evaluate(helper) {
-    return !this.constraint.evaluate(helper);
+    return this.holds(helper);
+  }
+
+  // under a negation nothing is completed: an implication is false only when its consequent is
+  holds(helper) {
+    return !this.constraint.holds(helper);
   }
 
   toString() {
@@ -222,6 +232,10 @@ class AndConstraint extends BinaryConstraint {
     return this.first.evaluate(helper) && this.second.evaluate(helper);
   }
 
+  holds(helper) {
+    return this.first.holds(helper) && this.second.holds(helper);
+  }
+
   select(helper) {
     this.first.select(helper);
     this.second.select(helper);
@@ -248,7 +262,11 @@ class OrConstraint extends BinaryConstraint {
   }
 
   evaluate(helper) {
-    return this.first.evaluate(helper) || this.second.evaluate(helper);
+    return this.holds(helper);
+  }
+
+  holds(helper) {
+    return this.first.holds(helper) || this.second.holds(helper);
   }
 
   static fromJson(json) {
@@ -272,21 +290,21 @@ class ImplicationConstraint extends BinaryConstraint {
   }
 
   evaluate(helper) {
-    const equivalentConstraint = new OrConstraint(
-      new NegatedConstraint(this.first),
-      this.second
-    );
-    let result = equivalentConstraint.evaluate(helper);
-
-    if (!result) {
-      if (this.first.evaluate(helper)) {
-        // add what the consequent surely needs: a feature, or every feature of a conjunction
-        this.second.select(helper);
-        result = equivalentConstraint.evaluate(helper);
-      }
+    // the premise can be an implication that completes itself
+    if (!this.holds(helper) && this.first.evaluate(helper)) {
+      // add what the consequent surely needs: a feature, or every feature of a conjunction
+      this.second.select(helper);
     }
+    return this.holds(helper);
+  }
 
-    return result;
+  holds(helper) {
+    return !this.first.holds(helper) || this.second.holds(helper);
+  }
+
+  // as a consequent, it needs what its own consequent needs when its premise is met
+  select(helper) {
+    if (this.first.holds(helper)) this.second.select(helper);
   }
 
   static fromJson(json) {
@@ -318,6 +336,10 @@ class IffConstraint extends BinaryConstraint {
     return equivalentConstraint.evaluate(helper);
   }
 
+  holds(helper) {
+    return this.first.holds(helper) === this.second.holds(helper);
+  }
+
   static fromJson(json) {
     return new IffConstraint(
       Constraint.fromJson(json.first),
@@ -339,9 +361,13 @@ class AltConstraint extends BinaryConstraint {
   }
 
   evaluate(helper) {
-    return this.first.evaluate(helper)
-      ? !this.second.evaluate(helper)
-      : this.second.evaluate(helper);
+    return this.holds(helper);
+  }
+
+  holds(helper) {
+    return this.first.holds(helper)
+      ? !this.second.holds(helper)
+      : this.second.holds(helper);
   }
 
   static fromJson(json) {

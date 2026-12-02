@@ -21,6 +21,13 @@ export default class constraintSet {
   checkConstraints(namesOfSelectedFeatures) {
     const helper = new EvaluationHelper(namesOfSelectedFeatures);
 
+    // what a rule adds can satisfy another one: add until nothing changes, then check every rule
+    let size;
+    do {
+      size = helper.added.length;
+      this.constraints.forEach((c) => c.evaluate(helper));
+    } while (helper.added.length !== size);
+
     const constraintsNotMet = this.constraints
       .filter((c) => !c.evaluate(helper))
       .join(", ");

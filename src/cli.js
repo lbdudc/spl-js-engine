@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { DerivationEngine, readJsonFromFile, readFile } from "./index.js";
 import JSZip from "jszip";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,7 +29,9 @@ export function cli() {
   } = cli.flags;
   const validation = cli.input.includes("validate");
 
-  const hasInput = components ? featureModel : (code && featureModel) || zip;
+  // a zip has everything inside; a folder needs a model and code, or a UVL model whose components bring the code
+  const isUVL = Boolean(featureModel?.endsWith("uvl"));
+  const hasInput = zip || (featureModel && (code || (components && isUVL)));
   if (!hasInput || !["folder", "zip"].includes(outputType)) cli.showHelp();
 
   const options = {
@@ -75,10 +78,11 @@ async function writeZip(engine, productJson, output) {
   fs.mkdirSync(path.dirname(outputZip), { recursive: true });
 
   const zip = await engine.generateZip(productJson);
-  zip
-    .generateNodeStream({ type: "nodebuffer", streamFiles: true })
-    .pipe(fs.createWriteStream(outputZip))
-    .on("finish", () => finish(outputZip));
+  await pipeline(
+    zip.generateNodeStream({ type: "nodebuffer", streamFiles: true }),
+    fs.createWriteStream(outputZip)
+  );
+  finish(outputZip);
 }
 
 function cliZip(
@@ -138,6 +142,7 @@ function validate(engine, productJson) {
 
     if (featuresConsistency.errors || dataConsistency.errors) {
       printConsistency("Inconsistency errors!");
+      throw new Error("The annotations are inconsistent with the model");
     } else if (featuresConsistency.warnings || dataConsistency.warnings) {
       printConsistency("Inconsistency warnings!");
     }

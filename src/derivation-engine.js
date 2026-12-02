@@ -2,7 +2,7 @@ import FeatureModel from "./feature-model/feature-model.js";
 import TemplateEngine from "./template-engine/template-engine.js";
 import AnalysisReport from "./template-engine/analysis-report.js";
 import { LocalOutput, ZipOutput } from "./output.js";
-import { LocalInput, ZipInput, CIP_DIR } from "./input.js";
+import { LocalInput, ZipInput } from "./input.js";
 import {
   getExtension,
   getFolder,
@@ -268,17 +268,20 @@ export default class DerivationEngine {
    */
   _spliceCips(tmpRoot, processor) {
     const tmpPath = tmpRoot + path.sep;
-    this.input.copyTemplateCip(tmpPath, isCipFile);
-    const inputCip = new LocalInput(tmpPath);
+    const folders = this.input.copyTemplateCip(tmpPath, isCipFile);
+    if (folders.length === 0) return this.input;
+
+    // the copies of each code path, read in the order of the code paths
+    const inputCip = new LocalInput(folders[0]);
+    folders.slice(1).forEach((folder) => inputCip.addCodePath(folder));
+    inputCip.handledExtensions = [...this.input.handledExtensions];
     const outputTmp = new LocalOutput(tmpPath);
 
     inputCip.forEachCodeFile((fPath, fContent) => {
       if (!CIP_MAIN_FILE.test(getFileName(fPath))) return;
 
-      // `<tmp>/<component>/__cip__/code/<file>` -> `code/<file>`
-      const file = fPath.slice(
-        fPath.indexOf(CIP_DIR + path.sep) + CIP_DIR.length + 1
-      );
+      // `fPath` is `code/<file>`, relative to the `__cip__` folder of its code path
+      const file = fPath;
       const fragments = inputCip.findFile(file.replace("cipmain", "cip"));
       const spliced = processor.process_cpi(
         fContent,
@@ -385,8 +388,11 @@ export default class DerivationEngine {
       ({ name }) => {
         const codePath = components[name];
         const config = readJsonFromFile(path.join(codePath, "config.json"));
+        // a config has one delimiter (`start`, `end`) or a list of them (`delimiter`) for its extensions
         this._registerDelimiters(config.delimiters, (extension, d) =>
-          this.templateEngine.appendDelimiter(extension, d.start, d.end)
+          (d.delimiter ?? [d]).forEach((pair) =>
+            this.templateEngine.appendDelimiter(extension, pair.start, pair.end)
+          )
         );
         this.input.addCodePath(path.join(codePath, "code"), name === mainName);
       }

@@ -12,6 +12,19 @@ import { removeTmpFolder } from "./test-utils.js";
 
 suite("#Review fixes");
 
+// a private temporary folder, removed after the test whatever its result
+const ownDirs = [];
+const ownTmpDir = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spl-"));
+  ownDirs.push(dir);
+  return dir;
+};
+afterEach(() => {
+  ownDirs
+    .splice(0)
+    .forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
+});
+
 test("a // comment in an annotation explains why the template fails", () => {
   const p = new TemplateEngine().createProcessor({ A: true }, {});
   assert.throws(
@@ -77,7 +90,7 @@ test("ZipOutput supports append and fileExists", async () => {
 });
 
 test("an empty file of the platform is part of the product", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spl-"));
+  const dir = ownTmpDir();
   fs.mkdirSync(path.join(dir, "code"));
   fs.writeFileSync(path.join(dir, "code", "__init__.py"), "");
   fs.writeFileSync(
@@ -88,17 +101,15 @@ test("an empty file of the platform is part of the product", async () => {
   await engine.generateProduct(path.join(dir, "out"));
   assert.ok(fs.existsSync(path.join(dir, "out", "__init__.py")));
   assert.ok(!fs.existsSync(path.join(dir, "out", "a.txt")));
-  fs.rmSync(dir, { recursive: true });
 });
 
 test("UVL names between quotes are the name without the quotes", () => {
-  const file = path.join(os.tmpdir(), `quoted-${process.pid}.uvl`);
+  const file = path.join(ownTmpDir(), "quoted.uvl");
   fs.writeFileSync(
     file,
     'features\n\t"My-SPL"\n\t\tmandatory\n\t\t\tcore\n\t\toptional\n\t\t\t"my-opt"\nconstraints\n\t"my-opt" => core\n'
   );
   const fm = FeatureModel.fromUVL(file, []);
-  fs.rmSync(file);
   assert.deepEqual(fm.featureList, ["my-spl", "core", "my-opt"]);
   assert.deepEqual(fm.completeFeatureSelection(["my-opt"]).sort(), [
     "My-SPL",
@@ -134,13 +145,12 @@ test("an implication to a conjunction selects all of it", () => {
 });
 
 test("UVL: [1..1] is an alternative, {abstract, hidden} are kept", () => {
-  const file = path.join(os.tmpdir(), `card-${process.pid}.uvl`);
+  const file = path.join(ownTmpDir(), "card.uvl");
   fs.writeFileSync(
     file,
     "features\n\tRoot\n\t\t[1..1]\n\t\t\tX {abstract, hidden}\n\t\t\t\toptional\n\t\t\t\t\tZ\n\t\t\tY\n"
   );
   const fm = FeatureModel.fromUVL(file, []);
-  fs.rmSync(file);
   assert.strictEqual(fm.get("Root").type, "ALT");
   assert.ok(fm.get("X").abstract && fm.get("X").hidden);
   assert.ok(fm.toUVL().includes("X {abstract, hidden}"));
@@ -160,7 +170,7 @@ test("toUVL writes an exclusive-or constraint with UVL operators", () => {
 });
 
 test("a feature and its sub-feature both selected do not break the product spec", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spl-"));
+  const dir = ownTmpDir();
   fs.mkdirSync(path.join(dir, "code"));
   fs.writeFileSync(path.join(dir, "code", "a.txt"), "/*%= feature.X.Y %*/\n");
   const model = {
@@ -180,7 +190,6 @@ test("a feature and its sub-feature both selected do not break the product spec"
     fs.readFileSync(path.join(dir, "out", "a.txt"), "utf8"),
     "true\n"
   );
-  fs.rmSync(dir, { recursive: true });
 });
 
 test("a component imported twice is one code path", async () => {
@@ -245,7 +254,10 @@ const cipCleanup = (failed) => async () => {
   };
   const before = cipDirs();
   if (failed) {
-    await assert.rejects(() => gen("/*% if (feature.A) { // x %*/\n", "bad"));
+    await assert.rejects(
+      () => gen("/*% if (feature.A) { // x %*/\n", "bad"),
+      /use \/\* \*\/ comments/
+    );
   } else {
     await gen("/*% if (feature.A) { %*/\ny\n/*% } %*/\n", "ok");
   }
@@ -424,4 +436,62 @@ test("code insertion point files without a further extension are recognised", as
   const zip = await engine.generateZip({ features: ["A"] });
 
   assert.strictEqual(zip.file("layout.cip"), null);
+});
+
+test("annotations of two delimiters that share a line break are all processed", () => {
+  const e = new TemplateEngine();
+  e.addDelimiter("html", "/*%", "%*/");
+  e.appendDelimiter("html", "<!--%", "%-->");
+  const p = e.createProcessor({ A: true }, {});
+  assert.strictEqual(
+    p.process(
+      "a\n/*% if (feature.A) { %*/\n<!--% var x = 1; %-->\nb\n/*% } %*/\nc\n",
+      "html",
+      {}
+    ),
+    "a\nb\nc\n"
+  );
+});
+
+test("the same delimiter twice counts each annotation once", () => {
+  const e = new TemplateEngine();
+  e.addDelimiters("js", [
+    { start: "/*%", end: "%*/" },
+    { start: "/*%", end: "%*/" },
+  ]);
+  const { feature } = e
+    .createAnalyser()
+    .analyse("/*% if (feature.A) { %*/\n", "js");
+  assert.deepStrictEqual(feature, { A: 1 });
+});
+
+test("a cip marker after a blank first line keeps the blank line", async () => {
+  const { spliceCip } = await import("../src/index.js");
+  const out = spliceCip({
+    main: "\n/*% m %*/\nrest\n",
+    fragments: ["/*% m %*/\nX\n/*% m %*/\n"],
+    start: "/*%",
+    end: "%*/",
+  });
+  assert.ok(out.startsWith("\n"), JSON.stringify(out));
+});
+
+test("a zip keeps / in the names of the files of a windows path", () => {
+  const out = new ZipOutput();
+  out.add("a\\b.txt", "one");
+  out.append("a\\b.txt", "two");
+  assert.deepStrictEqual(Object.keys(out.get().files), ["a/", "a/b.txt"]);
+  assert.ok(out.fileExists("a\\b.txt"));
+});
+
+test("a zip code path with a trailing slash selects its files", async () => {
+  const { ZipInput } = await import("../src/input.js");
+  const zip = await JSZip.loadAsync(
+    await new JSZip()
+      .file("code/a.txt", "x")
+      .generateAsync({ type: "nodebuffer" })
+  );
+  const seen = [];
+  await new ZipInput(zip, "code/").forEachCodeFile((f) => seen.push(f));
+  assert.deepStrictEqual(seen, ["a.txt"]);
 });

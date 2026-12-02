@@ -81,6 +81,9 @@ export default class FeatureModel extends Feature {
       namesOfSelectedFeatures = [this.name];
     }
 
+    // the input can repeat a feature: only the names that are new count as progress
+    namesOfSelectedFeatures = [...new Set(namesOfSelectedFeatures)];
+
     let errorCounter = 0;
     let auxLength = -1;
     while (auxLength != namesOfSelectedFeatures.length) {

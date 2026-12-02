@@ -6,13 +6,6 @@ import path from "path";
 // folder of the temporary copy where the code insertion points of a component are spliced
 export const CIP_DIR = "__cip__";
 
-// the absolute path of a folder as a relative one (`/a/b` -> `a/b`, `C:\a` -> `C\a`), to nest it in another folder
-const folderName = (folder) =>
-  path
-    .resolve(folder)
-    .replace(/^[\\/]+/, "")
-    .replace(/:/g, "");
-
 class Input {
   constructor() {
     this.handledExtensions = [];
@@ -42,7 +35,8 @@ export class ZipInput extends Input {
   constructor(zipFile, codePath) {
     super();
     this.zip = zipFile;
-    this.codePath = codePath;
+    // `code/` and `code` are the same folder
+    this.codePath = codePath.replace(/[\\/]+$/, "");
     this.ignore = [];
     this.zipType = isNode ? "nodebuffer" : "blob";
   }
@@ -128,23 +122,29 @@ export class LocalInput extends Input {
     return contentCip;
   }
 
-  // copies the files for which `isCipFile(path)` is true, see `copyFile`
+  // copies the files for which `isCipFile(path)` is true, see `copyFile`; returns the folders with copies, in the
+  // order of the code paths
   copyTemplateCip(tmpCipPath, isCipFile) {
-    // one folder per code path, so same-path files of two components are both kept, in the order of the paths
-    this.codePath.forEach((codePath) => {
+    // one numbered folder per code path, so same-path files of two components are both kept
+    const folders = [];
+    this.codePath.forEach((codePath, index) => {
       if (!codePath) return;
-      const key = folderName(codePath);
+      const folder = path.join(tmpCipPath, String(index), CIP_DIR);
+      let copied = false;
       walkDir(
         codePath,
         (fPath, isFolder) => {
           if (isFolder) return;
           if (isCipFile(fPath)) {
-            copyFile(fPath, path.join(tmpCipPath, key, CIP_DIR), codePath);
+            copyFile(fPath, folder, codePath);
+            copied = true;
           }
         },
         this.ignore
       );
+      if (copied) folders.push(folder);
     });
+    return folders;
   }
 
   forEachCodeFile(cb) {

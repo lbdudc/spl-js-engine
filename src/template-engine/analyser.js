@@ -8,7 +8,11 @@ export default class Analyser extends Engine {
   analyse(str, ext) {
     const result = { feature: {}, data: {} };
 
-    for (const delimiter of this.getDelimiters(ext)) {
+    // the same start/end pair twice (one per component) finds each annotation once
+    const pairs = new Map(
+      this.getDelimiters(ext).map((d) => [d.start + "\0" + d.end, d])
+    );
+    for (const delimiter of pairs.values()) {
       for (const match of str.matchAll(delimiter.regular)) {
         const annotation = match.slice(1).join("");
         for (const [ref] of annotation.matchAll(delimiter.feature)) {
