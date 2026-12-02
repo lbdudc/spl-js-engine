@@ -6,34 +6,24 @@ export default class Analyser extends Engine {
   }
 
   analyse(str, ext) {
-    const delimiter = this.getDelimiter(ext);
     const result = { feature: {}, data: {} };
-    // let cursor = 0;
-    let match, featureMatch, featureAux, dataMatch;
 
-    while ((match = delimiter.regular.exec(str)) !== null) {
-      while (
-        (featureMatch = delimiter.feature.exec(match.slice(1).join(""))) !==
-        null
-      ) {
-        featureAux = featureMatch[0].replace("feature.", "");
-        if (!Object.prototype.hasOwnProperty.call(result.feature, featureAux)) {
-          result.feature[featureAux] = 0;
+    for (const delimiter of this.getDelimiters(ext)) {
+      for (const match of str.matchAll(delimiter.regular)) {
+        const annotation = match.slice(1).join("");
+        for (const [ref] of annotation.matchAll(delimiter.feature)) {
+          count(result.feature, ref.replace("feature.", ""));
         }
-        result.feature[featureAux]++;
-      }
-      while (
-        (dataMatch = delimiter.data.exec(match.slice(1).join(""))) !== null
-      ) {
-        featureAux = dataMatch[0].replace("data.", "");
-        if (!Object.prototype.hasOwnProperty.call(result.data, featureAux)) {
-          result.data[featureAux] = 0;
+        for (const [ref] of annotation.matchAll(delimiter.data)) {
+          count(result.data, ref.replace("data.", ""));
         }
-        result.data[featureAux]++;
       }
-      // cursor = match.index + match[0].length;
     }
 
     return result;
   }
 }
+
+const count = (counts, name) => {
+  counts[name] = (Object.hasOwn(counts, name) ? counts[name] : 0) + 1;
+};

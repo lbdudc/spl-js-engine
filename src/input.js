@@ -106,6 +106,7 @@ export class LocalInput extends Input {
   withCodePath(codePath) {
     const copy = Object.create(this);
     copy.codePath = [...this.codePath, codePath];
+    copy.handledExtensions = [...this.handledExtensions];
     return copy;
   }
 

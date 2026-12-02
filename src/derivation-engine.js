@@ -28,13 +28,18 @@ const jsonOrXmlModel = (model) => {
 const CIP_DELIMITER = "cip";
 
 // `x.cipmain.html` has the markers of a code insertion point, `x.cip.html` the code for them
-const CIP_MAIN_FILE = /\.cipmain\./;
-const CIP_FILE = /\.cip(main)?\./;
+const CIP_MAIN_FILE = /\.cipmain(\.|$)/;
+const CIP_FILE = /\.cip(main)?(\.|$)/;
 const isCipFile = (fPath) => CIP_FILE.test(getFileName(fPath));
 const hasContent = (content) =>
   Boolean(content) && (typeof content != "string" || content.trim() !== "");
 
 export default class DerivationEngine {
+  /**
+   * `await new DerivationEngine(...)` gives the engine: the constructor returns a promise of it. It takes the options
+   * of `fromFolder` (or of `fromZip`, when they have a `zip`), or those same options as positional arguments:
+   * (codePath, featureModel, config, extraJS, modelTransformation, verbose, components).
+   */
   constructor(
     codePath,
     featureModel,
@@ -44,92 +49,111 @@ export default class DerivationEngine {
     verbose,
     components
   ) {
-    const promises = [];
-    if (typeof codePath === "object" && codePath.zip) {
-      // codePath is in fact an object with all the params
-      /**
-       *
-       * @param {zip} zipFile
-       * @param {
-       *          featureModel: path to feature model within the zip file,
-       *          config: path to config within the zip file,
-       *          extraJS: path to extra.js within the zip file,
-       *          verbose: global verbose flag (boolean)
-       *        } opts
-       */
-      this.input = new ZipInput(codePath.zip, codePath.codePath || "code");
-      const names = {
-        extraJS: codePath.extraJS || "extra.js",
-        featureModel: codePath.featureModel || "model.xml",
-        config: codePath.config || "config.json",
-        modelTransformation:
-          codePath.modelTransformation || "transformation.js",
-      };
-      const read = (name, assign) =>
-        promises.push(this.input.get(name).then(assign));
-
-      if (this.input.exists(names.extraJS)) {
-        read(names.extraJS, (content) => (extraJS = content));
-      }
-      read(names.featureModel, (content) => (featureModel = content));
-      read(names.config, (content) => (config = JSON.parse(content)));
-      if (this.input.exists(names.modelTransformation)) {
-        read(
-          names.modelTransformation,
-          (content) => (modelTransformation = content)
-        );
-      }
-      verbose = codePath.verbose;
-    } else {
-      /**
-       *
-       * @param String codePath - path to the annotated code
-       * @param JSON|XML featureModel - feature model in json or xml text
-       * @param Object config - json with config options
-       * @param JS extraJS - javascript text that work as helper functions during the derivation
-       * @param JSFunction modelTransformation - javascript text with a function that transforms the product
-       * @param boolean verbose - global verbose flag (boolean)
-       */
-      if (typeof codePath === "object") {
-        ({
-          codePath,
-          featureModel,
-          config,
-          extraJS,
-          modelTransformation,
-          verbose,
-          components,
-        } = codePath);
-      }
-      this.input = new LocalInput(codePath);
-    }
-
-    return Promise.all(promises)
-      .then(() => {
-        this.templateEngine = new TemplateEngine({}, extraJS);
-
-        if (config) {
-          this.setConfig(config);
-        }
-
-        if (featureModel) {
-          this.setFeatureModel(featureModel, components);
-        }
-
-        if (modelTransformation) {
-          this.setModelTransformation(modelTransformation);
-        }
-
-        this.verbose = verbose;
-      })
-      .then(() => {
-        return this;
-      });
+    const options =
+      typeof codePath === "object"
+        ? codePath
+        : {
+            codePath,
+            featureModel,
+            config,
+            extraJS,
+            modelTransformation,
+            verbose,
+            components,
+          };
+    return options.zip
+      ? DerivationEngine.fromZip(options)
+      : DerivationEngine.fromFolder(options);
   }
 
   /** Same arguments as the constructor, as a plain async factory. */
   static create(...args) {
     return new DerivationEngine(...args);
+  }
+
+  /**
+   * @param {Object} options
+   * @param {String} options.codePath - path to the annotated code
+   * @param {JSON|XML|String} options.featureModel - feature model as json or xml text, or the path to an uvl file
+   * @param {Object} [options.config] - json with config options
+   * @param {String} [options.extraJS] - javascript text with helper functions for the derivation
+   * @param {String} [options.modelTransformation] - javascript text with a function that transforms the product
+   * @param {Boolean} [options.verbose] - global verbose flag
+   * @param {Object} [options.components] - folder of each component an uvl model imports
+   */
+  static async fromFolder({
+    codePath,
+    featureModel,
+    config,
+    extraJS,
+    modelTransformation,
+    verbose,
+    components,
+  }) {
+    const engine = Object.create(DerivationEngine.prototype);
+    engine.input = new LocalInput(codePath);
+    return engine._setup({
+      featureModel,
+      config,
+      extraJS,
+      modelTransformation,
+      verbose,
+      components,
+    });
+  }
+
+  /**
+   * The paths of the options are within the zip file.
+   *
+   * @param {Object} options
+   * @param {JSZip} options.zip
+   * @param {String} [options.codePath="code"]
+   * @param {String} [options.featureModel="model.xml"]
+   * @param {String} [options.config="config.json"]
+   * @param {String} [options.extraJS="extra.js"] - optional
+   * @param {String} [options.modelTransformation="transformation.js"] - optional
+   * @param {Boolean} [options.verbose]
+   */
+  static async fromZip(options) {
+    const engine = Object.create(DerivationEngine.prototype);
+    engine.input = new ZipInput(options.zip, options.codePath || "code");
+
+    const read = (name) => engine.input.get(name);
+    const readIfExists = (name) =>
+      engine.input.exists(name) ? read(name) : undefined;
+
+    const [featureModel, config, extraJS, modelTransformation] =
+      await Promise.all([
+        read(options.featureModel || "model.xml"),
+        read(options.config || "config.json").then(JSON.parse),
+        readIfExists(options.extraJS || "extra.js"),
+        readIfExists(options.modelTransformation || "transformation.js"),
+      ]);
+
+    return engine._setup({
+      featureModel,
+      config,
+      extraJS,
+      modelTransformation,
+      verbose: options.verbose,
+    });
+  }
+
+  _setup({
+    featureModel,
+    config,
+    extraJS,
+    modelTransformation,
+    verbose,
+    components,
+  }) {
+    this.templateEngine = new TemplateEngine({}, extraJS);
+
+    if (config) this.setConfig(config);
+    if (featureModel) this.setFeatureModel(featureModel, components);
+    if (modelTransformation) this.setModelTransformation(modelTransformation);
+    this.verbose = verbose;
+    return this;
   }
 
   generateZip(product = {}, opts = {}) {

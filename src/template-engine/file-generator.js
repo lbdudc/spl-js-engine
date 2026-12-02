@@ -8,15 +8,14 @@ export default class FileGenerator extends Engine {
   }
 
   filesToCreate(fileContent, extension, fileName, basePath, context) {
-    const delimiterExt = this.getDelimiter(extension);
-    let delimiter = "";
-    if (Array.isArray(delimiterExt)) {
-      delimiter = delimiterExt[0].header;
-    } else {
-      delimiter = delimiterExt.header;
+    // the `@` header can be written with any of the delimiters of the extension
+    let delimiter;
+    let match = null;
+    for (const { header } of this.getDelimiters(extension)) {
+      delimiter = header;
+      match = header.exec(fileContent);
+      if (match) break;
     }
-
-    const match = delimiter.exec(fileContent);
 
     if (!match) {
       return [{ fileContent, fileName, basePath, context }];

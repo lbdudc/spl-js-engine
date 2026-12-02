@@ -14,6 +14,11 @@ export default class Engine {
     else return this.delimiters.default;
   }
 
+  // an extension has one delimiter or several (the ones of the components): always as a list
+  getDelimiters(extension) {
+    return [].concat(this.getDelimiter(extension));
+  }
+
   getTemplateHelperMethods() {
     return `function normalize(str, upper) {
               return str

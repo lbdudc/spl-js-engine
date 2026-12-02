@@ -358,3 +358,70 @@ test("a file with .cip in its name that is not a fragment stays in the product",
     "secret"
   );
 });
+
+suite("#Review fixes: several delimiters for an extension");
+
+const twoDelimiters = () => {
+  const engine = new TemplateEngine();
+  engine.appendDelimiter("html", "<!--%", "-->");
+  engine.appendDelimiter("html", "/*%", "*/");
+  return engine;
+};
+
+test("the analyser reads the annotations of every delimiter", () => {
+  const html =
+    "<!--% if (feature.A) { -->\na\n<!--% } -->\n/*% if (data.x) { */\nb\n/*% } */\n";
+  const result = twoDelimiters().createAnalyser().analyse(html, "html");
+  assert.deepEqual(result, { feature: { A: 1 }, data: { x: 1 } });
+});
+
+test("the @ header can use any delimiter of the extension", () => {
+  const content =
+    "/*%@ return [{ fileName: 'a.html' }, { fileName: 'b.html' }] */\nhi\n";
+  const files = twoDelimiters()
+    .createFileGenerator({}, {})
+    .filesToCreate(content, "html", "x.html", "", {});
+  assert.deepEqual(
+    files.map((f) => f.fileName),
+    ["a.html", "b.html"]
+  );
+});
+
+test("the same delimiter twice does not run an annotation twice", () => {
+  const engine = new TemplateEngine();
+  engine.addDelimiters("js", [
+    { start: "/*%", end: "*/" },
+    { start: "/*%", end: "*/" },
+  ]);
+  const out = engine
+    .createProcessor({ A: true }, {})
+    .process("/*% if (feature.A) { */\nyes\n/*% } */\n", "js", {});
+  assert.strictEqual(out.match(/yes/g).length, 1);
+});
+
+test("code insertion point files without a further extension are recognised", async () => {
+  const d = tmpDir("cipbare");
+  fs.writeFileSync(
+    path.join(d, "config.json"),
+    JSON.stringify({
+      delimiters: [{ extension: ["cip"], start: "/*→", end: "←*/" }],
+    })
+  );
+  fs.writeFileSync(path.join(d, "code", "layout.cip"), "fragment");
+  fs.writeFileSync(
+    path.join(d, "root.uvl"),
+    "imports\n\tcomp\nfeatures\n\tRoot\n\t\toptional\n\t\t\tcomp.C\n"
+  );
+  fs.writeFileSync(
+    path.join(d, "model.uvl"),
+    "features\n\tC\n\t\toptional\n\t\t\tA\n"
+  );
+  const engine = await new DerivationEngine({
+    featureModel: path.join(d, "root.uvl"),
+    components: { comp: d },
+  });
+
+  const zip = await engine.generateZip({ features: ["A"] });
+
+  assert.strictEqual(zip.file("layout.cip"), null);
+});
