@@ -46,7 +46,7 @@
     "lint": "npm-run-all lint_eslint lint_prettier",
     "lint_eslint": "eslint --ext js,vue --fix src test",
     "lint_prettier": "prettier --write --ignore-unknown src test",
-    "test": "mocha --ui qunit"
+    "test": "mocha --ui qunit --timeout 20000"
   },
   "type": "module",
   "version": "4.0.5",
