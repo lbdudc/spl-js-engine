@@ -58,7 +58,7 @@ export default class Processor extends Engine {
       template = new Function("feature", "data", "context", code);
     } catch (error) {
       if (error instanceof SyntaxError && /\/\/(?!%)/.test(code)) {
-        // the lines of an annotation are joined, so a // comment hides all that follows it
+        // annotation lines are joined, so a // comment hides the rest
         error.message +=
           " (hint: use /* */ comments inside annotations, a // comment swallows the rest of the template)";
       }

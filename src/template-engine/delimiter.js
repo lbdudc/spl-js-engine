@@ -2,8 +2,7 @@ const _DEFAULT_START_DELIMITER = "/*%";
 const _DEFAULT_END_DELIMITER = "%*/";
 const _jsExpression =
   /(^([ \n\t\r])*(var|if|for|else|switch|case|break|{|}|;))(.*)?/g;
-// `feature.X` / `data.x.y`: not preceded by a word char or dot (`myfeature.A`, `a.data.b`), and ended by whitespace,
-// an operator or punctuation (`feature.B;` is `B`)
+// `feature.X` / `data.x.y`, not part of a longer name (`myfeature.A`, `a.data.b`) and ended before operators or punctuation
 const _reference = (word) =>
   new RegExp("(?<![\\w.$])" + word + "\\.[^\\s|)&;,!=<>}\\][(]+", "g");
 

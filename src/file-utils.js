@@ -38,7 +38,7 @@ export function appendFile(filePath, data, bin = false) {
   fs.appendFileSync(filePath, data, bin ? null : "utf8");
 }
 
-// copies a file of the code under `codePath` to the same place under `<tmpCipPath>/code`
+// copies a file of `codePath` to the same relative place under `<tmpCipPath>/code`
 export function copyFile(filePathOrigen, tmpCipPath, codePath) {
   const relative = path.relative(codePath, filePathOrigen);
   const destinationDir = path.join(tmpCipPath, "code", getFolder(relative));

@@ -4,7 +4,7 @@ import Feature from "./feature.js";
 import { readJsonFromFile } from "../file-utils.js";
 import TYPE from "./feature-type.js";
 
-// `"my-feature"`: UVL writes the names that are not plain identifiers between double quotes; the quotes are not part of the name
+// UVL quotes names that are not plain identifiers: `"my-feature"`
 const unquote = (text) => text.replace(/^"([^"]*)"$/, "$1");
 
 export default class UVLFeatureModel {
@@ -15,17 +15,13 @@ export default class UVLFeatureModel {
     this.fm = null;
   }
 
-  // `{abstract, hidden}`: whether the attribute list has that key on its own (no value)
+  // whether the attribute list `{abstract, hidden}` has the key without a value
   static hasAttribute(attributes, key) {
     return new RegExp(`[{,]\\s*${key}\\s*[,}]`).test(attributes);
   }
 
   static getAliasImport(childImport) {
-    let aliasChildImport = null;
-    if (childImport.alias !== null) {
-      aliasChildImport = childImport.alias.getText().trim();
-    }
-    return aliasChildImport;
+    return childImport.alias?.getText().trim() ?? null;
   }
 
   static getUVLImports(featureModel, components) {
@@ -53,12 +49,12 @@ export default class UVLFeatureModel {
                   `The component "${nameChildImport}" is imported but is not in the components file`
                 );
               }
-              childImport = UVLFeatureModel.getUVLImports(
-                codePathImport + "/model.uvl",
-                components
+              paths.push(
+                ...UVLFeatureModel.getUVLImports(
+                  codePathImport + "/model.uvl",
+                  components
+                )
               );
-              paths =
-                childImport.length > 0 ? paths.concat(childImport) : paths;
             }
           });
         }
@@ -116,7 +112,7 @@ export default class UVLFeatureModel {
         type = "mandatory";
         break;
       case group instanceof UVLJavaScriptParser.CardinalityGroupContext:
-        // `[1..1]` (or `[1]`) is exactly one of them: an alternative. The other ranges have no equivalent here: they stay an or
+        // `[1..1]` / `[1]` is an alternative; other ranges stay an or
         type = /^\[\s*1\s*(\.\.\s*1\s*)?\]$/.test(group.CARDINALITY().getText())
           ? "alt"
           : "or";
@@ -187,12 +183,7 @@ export default class UVLFeatureModel {
             const fm_ = new FeatureModel(codePathImport + "/model.uvl");
             const tree_import = fm_.getFeatureModel();
             let namespaceImport = this.getNamespace(tree_import);
-            let aliasImport =
-              aliasChildImport != null
-                ? aliasChildImport
-                : namespaceImport != null
-                ? namespaceImport
-                : null;
+            const aliasImport = aliasChildImport ?? namespaceImport;
             if (nameChildImport == nameImport || aliasImport == nameImport) {
               if (
                 this.imports.some(
@@ -302,7 +293,7 @@ export default class UVLFeatureModel {
   }
 
   getUVLDetailConstraints(constraintContext) {
-    // `(a & b)`: what is between the parentheses, as it is
+    // `(a & b)` is what is inside
     if (
       constraintContext instanceof
       UVLJavaScriptParser.ParenthesisConstraintContext
@@ -318,7 +309,7 @@ export default class UVLFeatureModel {
       };
     }
     const type = this.getConstraintType(constraintContext);
-    // `!a` has its operand after the operator; the binary ones have one on each side of it
+    // `!a` has its operand after the operator, binary ones on each side
     const operands =
       constraintContext instanceof UVLJavaScriptParser.NotConstraintContext
         ? [1]
@@ -350,11 +341,10 @@ export default class UVLFeatureModel {
   }
 
   static toUVL(featureModel) {
-    let uvlModel = null;
-    uvlModel =
+    return (
       UVLFeatureModel.readFeatures(featureModel, "features", 0) +
-      UVLFeatureModel.readConstraints(featureModel);
-    return uvlModel;
+      UVLFeatureModel.readConstraints(featureModel)
+    );
   }
 
   static readFeatures(feature, result, tabCount) {
@@ -427,14 +417,14 @@ export default class UVLFeatureModel {
     }
     const first = UVLFeatureModel.serializeConstraint(ctc.first);
     const second = UVLFeatureModel.serializeConstraint(ctc.second);
-    // UVL has no exclusive or
+    // UVL has no xor
     if (ctc.type === "alt")
       return `((${first} | ${second}) & !(${first} & ${second}))`;
     const symbol = { and: "&", or: "|" }[ctc.type] ?? ctc.symbol;
     return `(${first} ${symbol} ${second})`;
   }
 
-  // a name as UVL writes it: plain when it can be, else between double quotes
+  // plain when it can be, else in double quotes
   static uvlName(name) {
     return /^[A-Za-z][A-Za-z0-9_.]*$/.test(name) ? name : `"${name}"`;
   }

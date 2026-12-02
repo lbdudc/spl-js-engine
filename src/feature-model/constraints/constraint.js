@@ -6,8 +6,7 @@ export default class Constraint {
     return new FeatureConstraint(featureName);
   }
 
-  // eslint-disable-next-line no-unused-vars
-  select(helper) {}
+  select() {}
 
   negated() {
     return new NegatedConstraint(this);
@@ -281,7 +280,7 @@ class ImplicationConstraint extends BinaryConstraint {
 
     if (!result) {
       if (this.first.evaluate(helper)) {
-        // what the consequent demands for sure is added: a feature, or all of a conjunction
+        // add what the consequent surely needs: a feature, or every feature of a conjunction
         this.second.select(helper);
         result = equivalentConstraint.evaluate(helper);
       }

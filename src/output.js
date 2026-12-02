@@ -31,8 +31,9 @@ export class ZipOutput extends Output {
   }
 
   append(fPath, fContent) {
-    this.zip.file(fPath, (this.texts.get(fPath) || "") + fContent);
-    this.texts.set(fPath, (this.texts.get(fPath) || "") + fContent);
+    const text = (this.texts.get(fPath) || "") + fContent;
+    this.zip.file(fPath, text);
+    this.texts.set(fPath, text);
   }
 }
 

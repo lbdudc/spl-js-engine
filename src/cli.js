@@ -167,25 +167,21 @@ function validate(engine, productJson) {
     featuresConsistency.errors = featuresConsistency.surplus.count;
     featuresConsistency.warnings = featuresConsistency.missing.count;
 
+    const printConsistency = (title) => {
+      console.log(title);
+      console.log("============================");
+      console.log("Features consistency:");
+      console.log(featuresConsistency);
+      console.log("============================");
+      console.log("Data parameters consistency:");
+      console.log(dataConsistency);
+      console.log("============================");
+    };
+
     if (featuresConsistency.errors || dataConsistency.errors) {
-      console.log("Inconsistency errors!");
-      console.log("============================");
-      console.log("Features consistency:");
-      console.log(featuresConsistency);
-      console.log("============================");
-      console.log("Data parameters consistency:");
-      console.log(dataConsistency);
-      console.log("============================");
-      return;
+      printConsistency("Inconsistency errors!");
     } else if (featuresConsistency.warnings || dataConsistency.warnings) {
-      console.log("Inconsistency warnings!");
-      console.log("============================");
-      console.log("Features consistency:");
-      console.log(featuresConsistency);
-      console.log("============================");
-      console.log("Data parameters consistency:");
-      console.log(dataConsistency);
-      console.log("============================");
+      printConsistency("Inconsistency warnings!");
     }
   });
 }
