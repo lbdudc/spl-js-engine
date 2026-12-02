@@ -689,8 +689,7 @@ test("code insertion points of two components are filled in the order of the cod
   assert.strictEqual(readFile(`${TMP}/out/x.js`), "top\na1\nb1\nc1\nbottom\n");
 });
 
-// BUG: a marker on the first line of a cipmain leaves an empty first line in the product ("\na1\nb1\n")
-test.skip("a marker on the first line of the main file leaves no blank line", async () => {
+test("a marker on the first line of the main file leaves no blank line", async () => {
   const frag = (t) => `/*→ p ←*/\n${t}\n/*→ p ←*/\n`;
   const a = component("a", ["features", "\tCompA"], {
     "x.cipmain.js": "/*→ p ←*/\n",

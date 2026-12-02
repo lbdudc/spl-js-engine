@@ -35,7 +35,9 @@ export function spliceCip({ main, fragments, start, end }) {
   let code = "";
   let cursor = 0;
   for (const marker of markers(source)) {
-    code += source.slice(cursor, marker.index) + "\n";
+    const before = source.slice(cursor, marker.index);
+    // the marker took the line break before it: put it back, unless the marker is the very start of the text
+    code += cursor === 0 && before === "" ? "" : before + "\n";
     code += parts.map((part) => codeOf(part, nameOf(marker))).join("");
     cursor = marker.index + marker[0].length;
   }
