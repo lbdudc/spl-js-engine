@@ -35,12 +35,18 @@ const RESERVED = new Set([
   "true",
 ]);
 
-// plain when it can be, else in double quotes. The prefixed name of a component feature (`alias.Feature`) is written
-// as it is: the UVL is the flattened model, without the imports of the components
-export const uvlName = (name) =>
-  /^[A-Za-z][A-Za-z0-9_.]*$/.test(name) && !RESERVED.has(name)
+// plain when it can be, else in double quotes. UVL has no dot in a name (`a.B` is the feature `B` of the imported
+// namespace `a`), so a component feature (`alias.Feature`) cannot be written: the model does not keep its imports
+export const uvlName = (name) => {
+  if (name.includes(".")) {
+    throw new Error(
+      `Cannot write "${name}" as UVL: a dot in UVL is a reference to an imported component, which this model does not keep`
+    );
+  }
+  return /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !RESERVED.has(name)
     ? name
     : `"${name}"`;
+};
 
 export function toUVL(featureModel) {
   return [

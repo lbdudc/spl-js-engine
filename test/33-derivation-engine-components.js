@@ -205,7 +205,7 @@ test("testing uvl generation with constraints", () => {
   assert.deepEqual(fm.toUVL(), expected);
 });
 
-test("testing uvl generation with constraints and components", async () => {
+test("testing uvl generation rejects a model with components", async () => {
   const components = {
     componentA: p("simpleSPLwithComponentsImportNamespace/componentA"),
     componentB: p("simpleSPLwithComponentsImportNamespace/componentB"),
@@ -217,12 +217,11 @@ test("testing uvl generation with constraints and components", async () => {
   });
 
   const fm = engine.featureModel;
-  const expected = readFile(p("feature-model/modelwithconstraint.uvl"));
-
-  assert.deepEqual(fm.toUVL(), expected);
+  // the component features have a dot in their name, which UVL cannot hold without the imports
+  assert.throws(() => fm.toUVL(), /Cannot write ".*" as UVL/);
 });
 
-test("testing uvl generation with constraints and components2", async () => {
+test("testing uvl generation rejects a model with components2", async () => {
   const components = {
     componentC: p("simpleSPLwithComponentsImportNamespace/componentC"),
     componentD: p("simpleSPLwithComponentsImportNamespace/componentD"),
@@ -235,9 +234,8 @@ test("testing uvl generation with constraints and components2", async () => {
   });
 
   const fm = engine.featureModel;
-  const expected = readFile(p("feature-model/modelwithconstraint2.uvl"));
-
-  assert.deepEqual(fm.toUVL(), expected);
+  // the component features have a dot in their name, which UVL cannot hold without the imports
+  assert.throws(() => fm.toUVL(), /Cannot write ".*" as UVL/);
 });
 
 test("testing uvl generation with imply constraint", async () => {

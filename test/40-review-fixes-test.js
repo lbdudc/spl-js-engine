@@ -272,15 +272,25 @@ test(
   cipCleanup(true)
 );
 
-test("toUVL quotes names that are not plain identifiers", () => {
+test("toUVL quotes names that are not plain identifiers or are reserved", () => {
   const fm = fromJson({
     name: "R",
     type: "and",
-    features: [{ name: "plain_1" }, { name: "a b" }, { name: "x.y" }],
+    features: [{ name: "plain_1" }, { name: "a b" }, { name: "features" }],
   });
   const uvl = fm.toUVL();
   assert.ok(uvl.includes("plain_1") && !uvl.includes('"plain_1"'), uvl);
   assert.ok(uvl.includes('"a b"'), uvl);
+  assert.ok(uvl.includes('"features"'), uvl);
+});
+
+test("toUVL rejects a feature with a dot: UVL would read it as an imported component", () => {
+  const fm = fromJson({
+    name: "R",
+    type: "and",
+    features: [{ name: "al.CompA" }],
+  });
+  assert.throws(() => fm.toUVL(), /Cannot write "al.CompA" as UVL/);
 });
 
 test("ZipInput.get of a missing path rejects", async () => {
