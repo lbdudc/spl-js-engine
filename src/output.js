@@ -14,14 +14,25 @@ export class ZipOutput extends Output {
   constructor() {
     super();
     this.zip = JSZip();
+    this.texts = new Map();
   }
 
-  add(fPath, fContent) {
+  add(fPath, fContent, bin) {
     this.zip.file(fPath, fContent);
+    if (!bin && typeof fContent === "string") this.texts.set(fPath, fContent);
   }
 
   get() {
     return this.zip;
+  }
+
+  fileExists(fPath) {
+    return this.zip.file(fPath) != null;
+  }
+
+  append(fPath, fContent) {
+    this.zip.file(fPath, (this.texts.get(fPath) || "") + fContent);
+    this.texts.set(fPath, (this.texts.get(fPath) || "") + fContent);
   }
 }
 

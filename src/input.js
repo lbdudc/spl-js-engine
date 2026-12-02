@@ -42,6 +42,9 @@ export class ZipInput extends Input {
   }
 
   get(path) {
+    if (!this.exists(path)) {
+      return Promise.reject(new Error(`${path} not found in the zip file`));
+    }
     return this.zip.files[path].async("string");
   }
 
@@ -51,11 +54,11 @@ export class ZipInput extends Input {
 
   forEachCodeFile(cb) {
     const filePaths = Object.keys(this.zip.files)
-      .filter((fPath) => fPath.startsWith(this.codePath))
+      .filter((fPath) => fPath.startsWith(this.codePath + "/"))
       .filter((fPath) => !this.zip.files[fPath].dir)
       .filter(
         (fPath) =>
-          !fPath.split(path.sep).filter((f) => this.ignore.includes(f)).length
+          !fPath.split("/").filter((f) => this.ignore.includes(f)).length
       );
     const promises = [];
 
@@ -65,11 +68,7 @@ export class ZipInput extends Input {
         this.zip.files[fPath]
           .async(isText ? "string" : this.zipType)
           .then((fContent) => {
-            return cb(
-              fPath.replace(this.codePath + path.sep, ""),
-              fContent,
-              isText
-            );
+            return cb(fPath.slice(this.codePath.length + 1), fContent, isText);
           })
       );
     });
@@ -90,7 +89,14 @@ export class LocalInput extends Input {
   }
 
   addCodePath(newCodePath, main = false) {
+    // a component imported by two others (a diamond) is one component
+    if (this.codePath.includes(newCodePath)) return;
     main ? this.codePath.unshift(newCodePath) : this.codePath.push(newCodePath);
+  }
+
+  removeCodePath(codePath) {
+    if (!codePath) return;
+    this.codePath = this.codePath.filter((p) => p !== codePath);
   }
 
   findFile(nameCip) {
@@ -114,13 +120,20 @@ export class LocalInput extends Input {
 
   copyTemplateCip(tmpCipPath, listCips) {
     let self = this;
+    // each code path has its own folder (named after it, so the fragments keep the order of the paths): two components may have
+    // a file with the same path, and each one is a fragment
     this.codePath.forEach(function (codePath) {
+      if (!codePath) return;
+      const key = path
+        .resolve(codePath)
+        .replace(/^[\\/]+/, "")
+        .replace(/:/g, "");
       walkDir(
         codePath,
         (fPath, isFolder) => {
           if (isFolder) return;
           if (listCips.some((cip) => fPath.includes(cip))) {
-            copyFile(fPath, tmpCipPath);
+            copyFile(fPath, path.join(tmpCipPath, key, "__cip__"), codePath);
           }
         },
         self.ignore

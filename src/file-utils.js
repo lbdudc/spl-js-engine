@@ -38,11 +38,10 @@ export function appendFile(filePath, data, bin = false) {
   fs.appendFileSync(filePath, data, bin ? null : "utf8");
 }
 
-export function copyFile(filePathOrigen, tmpCipPath) {
-  let destinationDir = "";
-  let filePath = filePathOrigen.replace(/\\/g, '/');
-  let index = filePath.indexOf('/', 1);  
-  destinationDir = tmpCipPath + getFolder(filePathOrigen.substring(index + 1));
+// copies a file of the code under `codePath` to the same place under `<tmpCipPath>/code`
+export function copyFile(filePathOrigen, tmpCipPath, codePath) {
+  const relative = path.relative(codePath, filePathOrigen);
+  const destinationDir = path.join(tmpCipPath, "code", getFolder(relative));
 
   if (!fs.existsSync(destinationDir)) {
     fs.mkdirSync(destinationDir, { recursive: true });
