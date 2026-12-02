@@ -1,0 +1,15 @@
+# lint and tests of the engine, on the Node versions LINEA runs
+.node: &node
+  stage: test
+  script:
+    - npm ci
+    - npx eslint --ext js src test
+    - npm test
+
+test-node-20:
+  <<: *node
+  image: node:20
+
+test-node-22:
+  <<: *node
+  image: node:22

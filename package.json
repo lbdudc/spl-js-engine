@@ -4,7 +4,6 @@
     "spl-js-engine": "./src/cli.js"
   },
   "dependencies": {
-    "antlr4": "^4.13.1",
     "eval": "^0.1.8",
     "istextorbinary": "^6.0.0",
     "jszip": "^3.10.1",
@@ -50,5 +49,9 @@
     "test": "mocha --ui qunit"
   },
   "type": "module",
-  "version": "4.0.5"
+  "version": "4.0.5",
+  "types": "./index.d.ts",
+  "engines": {
+    "node": ">=20"
+  }
 }
