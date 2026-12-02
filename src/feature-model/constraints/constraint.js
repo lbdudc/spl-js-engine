@@ -261,8 +261,9 @@ class OrConstraint extends BinaryConstraint {
     super(first, second, "OR", "or", "disj");
   }
 
+  // completes: an implication in an operand can add the features it needs
   evaluate(helper) {
-    return this.holds(helper);
+    return this.first.evaluate(helper) || this.second.evaluate(helper);
   }
 
   holds(helper) {

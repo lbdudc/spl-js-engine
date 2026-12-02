@@ -796,3 +796,21 @@ test("rules that complete each other do not depend on their order", () => {
     "R",
   ]);
 });
+
+test("an implication inside a disjunction still completes the selection", () => {
+  const fm = read([
+    "features",
+    "\tR",
+    "\t\toptional",
+    "\t\t\tA",
+    "\t\t\tB",
+    "\t\t\tC",
+    "constraints",
+    "\t(A => B) | C",
+  ]);
+  assert.deepStrictEqual(fm.completeFeatureSelection(["A"]).sort(), [
+    "A",
+    "B",
+    "R",
+  ]);
+});
