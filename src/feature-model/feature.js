@@ -160,7 +160,12 @@ export default class Feature {
   static fromXml(xml, parent, type) {
     // parent[type] is parent.{and, or, alt},
     // so we are creating a new child feature
-    const newFeature = parent[type](xml.attr);
+    if (!["and", "or", "alt", "feature"].includes(xml.name)) return null;
+    const attr = { ...xml.attr };
+    ["mandatory", "abstract", "hidden"].forEach((k) => {
+      if (typeof attr[k] === "string") attr[k] = attr[k] === "true";
+    });
+    const newFeature = parent[type](attr);
 
     // For each child feature of the new feature, we repeat the process
     if (Array.isArray(xml.children)) {
