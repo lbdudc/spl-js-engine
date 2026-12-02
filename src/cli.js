@@ -28,11 +28,13 @@ export function cli() {
   } = cli.flags;
   const validation = cli.input.indexOf("validate") != -1;
 
-  if (!(components)) {
+  if (!components) {
     if (!(code && featureModel) && !zip) {
       cli.showHelp();
-    } 
-  }  
+    }
+  } else if (!featureModel) {
+    cli.showHelp();
+  }
 
   const enginePromise = zip
     ? JSZip.loadAsync(fs.readFileSync(zip)).then((zipFile) =>
@@ -46,35 +48,50 @@ export function cli() {
           verbose
         )
       )
-    : cliLocal(code, featureModel, config, extra, modelTransformation, verbose,components);
+    : cliLocal(
+        code,
+        featureModel,
+        config,
+        extra,
+        modelTransformation,
+        verbose,
+        components
+      );
 
-  enginePromise.then((engine) => {
-    let productJson = {};
-    if (product) {
-      productJson = readJsonFromFile(product);
-    }
+  enginePromise
+    .then((engine) => {
+      let productJson = {};
+      if (product) {
+        productJson = readJsonFromFile(product);
+      }
 
-    if (validation) {
-      validate(engine, productJson);
-    }
+      const validated = validation
+        ? validate(engine, productJson)
+        : Promise.resolve();
 
-    if (outputType == "folder") {
-      engine.generateProduct(output, productJson).then(finish);
-    } else if (outputType == "zip") {
-      let outputZip = output;
-      if (!outputZip.endsWith(".zip")) outputZip += ".zip";
+      return validated.then(() => {
+        if (outputType == "folder") {
+          return engine.generateProduct(output, productJson).then(finish);
+        } else if (outputType == "zip") {
+          let outputZip = output;
+          if (!outputZip.endsWith(".zip")) outputZip += ".zip";
 
-      fs.mkdirSync(path.dirname(outputZip), { recursive: true });
-      engine.generateZip(productJson).then((zip) => {
-        zip
-          .generateNodeStream({ type: "nodebuffer", streamFiles: true })
-          .pipe(fs.createWriteStream(outputZip))
-          .on("finish", () => finish(outputZip));
+          fs.mkdirSync(path.dirname(outputZip), { recursive: true });
+          return engine.generateZip(productJson).then((zip) => {
+            zip
+              .generateNodeStream({ type: "nodebuffer", streamFiles: true })
+              .pipe(fs.createWriteStream(outputZip))
+              .on("finish", () => finish(outputZip));
+          });
+        } else {
+          cli.showHelp();
+        }
       });
-    } else {
-      this.showHelp();
-    }
-  });
+    })
+    .catch((error) => {
+      console.error(error instanceof Error ? error.message : error);
+      process.exit(1);
+    });
 }
 
 function finish(outputZip) {
@@ -144,30 +161,33 @@ function cliLocal(
 }
 
 function validate(engine, productJson) {
-  const report = engine.analyseAnnotations();
-  const featuresConsistency = report.checkAnnotatedFeaturesConsistency();
-  const dataConsistency = report.checkAnnotatedDataConsistency(productJson);
+  return engine.analyseAnnotations().then((report) => {
+    const featuresConsistency = report.checkAnnotatedFeaturesConsistency();
+    const dataConsistency = report.checkAnnotatedDataConsistency(productJson);
+    featuresConsistency.errors = featuresConsistency.surplus.count;
+    featuresConsistency.warnings = featuresConsistency.missing.count;
 
-  if (featuresConsistency.errors || dataConsistency.errors) {
-    console.log("Inconsistency errors!");
-    console.log("============================");
-    console.log("Features consistency:");
-    console.log(featuresConsistency);
-    console.log("============================");
-    console.log("Data parameters consistency:");
-    console.log(dataConsistency);
-    console.log("============================");
-    return;
-  } else if (featuresConsistency.warnings || dataConsistency.warnings) {
-    console.log("Inconsistency warnings!");
-    console.log("============================");
-    console.log("Features consistency:");
-    console.log(featuresConsistency);
-    console.log("============================");
-    console.log("Data parameters consistency:");
-    console.log(dataConsistency);
-    console.log("============================");
-  }
+    if (featuresConsistency.errors || dataConsistency.errors) {
+      console.log("Inconsistency errors!");
+      console.log("============================");
+      console.log("Features consistency:");
+      console.log(featuresConsistency);
+      console.log("============================");
+      console.log("Data parameters consistency:");
+      console.log(dataConsistency);
+      console.log("============================");
+      return;
+    } else if (featuresConsistency.warnings || dataConsistency.warnings) {
+      console.log("Inconsistency warnings!");
+      console.log("============================");
+      console.log("Features consistency:");
+      console.log(featuresConsistency);
+      console.log("============================");
+      console.log("Data parameters consistency:");
+      console.log(dataConsistency);
+      console.log("============================");
+    }
+  });
 }
 
 cli();
