@@ -15,6 +15,14 @@ import path from "path";
 import fs from "fs";
 import os from "os";
 
+const CIP_MAIN = ".cipmain";
+const CIP = ".cip";
+const CIP_DELIMITER = "cip";
+
+const isCipFile = (fPath) => fPath.includes(CIP_MAIN) || fPath.includes(CIP);
+const hasContent = (content) =>
+  Boolean(content) && (typeof content != "string" || content.trim() !== "");
+
 export default class DerivationEngine {
   constructor(
     codePath,
@@ -39,30 +47,25 @@ export default class DerivationEngine {
        *        } opts
        */
       this.input = new ZipInput(codePath.zip, codePath.codePath || "code");
-      if (this.input.exists(codePath.extraJS || "extra.js")) {
-        promises.push(
-          this.input
-            .get(codePath.extraJS || "extra.js")
-            .then((content) => (extraJS = content))
-        );
+      const names = {
+        extraJS: codePath.extraJS || "extra.js",
+        featureModel: codePath.featureModel || "model.xml",
+        config: codePath.config || "config.json",
+        modelTransformation:
+          codePath.modelTransformation || "transformation.js",
+      };
+      const read = (name, assign) =>
+        promises.push(this.input.get(name).then(assign));
+
+      if (this.input.exists(names.extraJS)) {
+        read(names.extraJS, (content) => (extraJS = content));
       }
-      promises.push(
-        this.input
-          .get(codePath.featureModel || "model.xml")
-          .then((content) => (featureModel = content))
-      );
-      promises.push(
-        this.input
-          .get(codePath.config || "config.json")
-          .then((content) => (config = JSON.parse(content)))
-      );
-      if (
-        this.input.exists(codePath.modelTransformation || "transformation.js")
-      ) {
-        promises.push(
-          this.input
-            .get(codePath.modelTransformation || "transformation.js")
-            .then((content) => (modelTransformation = content))
+      read(names.featureModel, (content) => (featureModel = content));
+      read(names.config, (content) => (config = JSON.parse(content)));
+      if (this.input.exists(names.modelTransformation)) {
+        read(
+          names.modelTransformation,
+          (content) => (modelTransformation = content)
         );
       }
       verbose = codePath.verbose;
@@ -154,117 +157,102 @@ export default class DerivationEngine {
 
     const output =
       opts.type == "zip" ? new ZipOutput() : new LocalOutput(opts.outputPath);
-
-    // code insertion points (cip) are spliced in a temporary folder, removed at the end
     const tmpRoot = this.components
       ? fs.mkdtempSync(path.join(os.tmpdir(), "spl-cip-"))
       : null;
-    const tmpPath = tmpRoot ? tmpRoot + path.sep : "";
-    const idCipMain = ".cipmain";
-    const idCip = ".cip";
-    const delimiterCip = "cip";
-    const cipCodePath = tmpPath + "code";
 
-    if (this.components) {
-      this.input.copyTemplateCip(tmpPath, [idCipMain, idCip]);
-      const inputCip = new LocalInput(tmpPath);
-      const outputTmp = new LocalOutput(tmpPath);
+    const generateFile = (fPath, fContent) => {
+      if (verbose) {
+        console.log("");
+        console.log("Input file.....: " + fPath);
+      }
 
-      inputCip.forEachCodeFile((fPath, fContent) => {
-        const fileName = getFileName(fPath);
-        if (!fileName.includes(idCipMain)) return;
-        // `<tmp>/<component>/__cip__/code/<file>` -> `code/<file>`
-        let file = fPath.slice(
-          fPath.indexOf(CIP_DIR + path.sep) + CIP_DIR.length + 1
-        );
-        let fileCip = file.replace("cipmain", "cip");
-        let nameWithoutExt = file.replace("cipmain.", "");
-        let contentCip = inputCip.findFile(fileCip);
-        const generatedContent = processor.process_cpi(
+      fileGenerator
+        .filesToCreate(
           fContent,
-          delimiterCip,
-          {},
-          contentCip
-        );
-        const generatedFilePath = nameWithoutExt.replace("./", "");
-
-        if (
-          generatedContent &&
-          (typeof generatedContent != "string" || generatedContent.trim())
-        ) {
-          outputTmp.add(generatedFilePath, generatedContent);
-        }
-      });
-      this.input.addCodePath(cipCodePath);
-    }
-
-    // the executor runs at once, and a template that throws still reaches the cleanup
-    return new Promise((resolve) =>
-      resolve(
-        this.input.forEachCodeFile((fPath, fContent, isText) => {
-          if (!isText) {
-            return output.add(fPath, fContent, true);
-          }
-
+          getExtension(fPath),
+          getFileName(fPath),
+          "",
+          {}
+        )
+        .forEach((r) => {
+          const outputPath = (getFolder(fPath) + "/" + r.fileName).replace(
+            "./",
+            ""
+          );
           if (verbose) {
-            console.log("");
-            console.log("Input file.....: " + fPath);
+            console.log("File name..: " + r.fileName);
+            console.log("Output file: " + getFolder(fPath) + "/" + r.fileName);
           }
+          if (this.components && isCipFile(fPath)) return;
 
-          fileGenerator
-            .filesToCreate(
-              fContent,
-              getExtension(fPath),
-              getFileName(fPath),
-              "",
-              {}
-            )
-            .forEach((r) => {
-              if (verbose) {
-                console.log("File name..: " + r.fileName);
-                console.log(
-                  "Output file: " + getFolder(fPath) + "/" + r.fileName
-                );
-              }
-              if (this.components) {
-                if (fPath.includes(idCipMain) || fPath.includes(idCip)) return;
-              }
-              let valida = this.components ? output.fileExists(fPath) : false;
+          const generated = processor.process(
+            r.fileContent,
+            getExtension(fPath),
+            r.context
+          );
+          // with components, a file that another component already wrote gets the new code appended
+          const exists = this.components && output.fileExists(fPath);
 
-              const generatedContent = processor.process(
-                r.fileContent,
-                getExtension(fPath),
-                r.context
-              );
-              const generatedFilePath = (
-                getFolder(fPath) +
-                "/" +
-                r.fileName
-              ).replace("./", "");
-              if (fContent === "" && !valida) {
-                // an empty file of the platform (`__init__.py`, `.gitkeep`) is part of the product
-                return output.add(generatedFilePath, "", true);
-              }
-              if (
-                generatedContent &&
-                (typeof generatedContent != "string" || generatedContent.trim())
-              ) {
-                if (valida) {
-                  return output.append(generatedFilePath, generatedContent);
-                } else {
-                  return output.add(generatedFilePath, generatedContent);
-                }
-              }
-            });
-        })
-      )
-    )
+          if (fContent === "" && !exists) {
+            // an empty file of the platform (`__init__.py`, `.gitkeep`) is part of the product
+            return output.add(outputPath, "", true);
+          }
+          if (!hasContent(generated)) return;
+          return exists
+            ? output.append(outputPath, generated)
+            : output.add(outputPath, generated);
+        });
+    };
+
+    // the executor runs at once, and anything that throws still reaches the cleanup
+    return new Promise((resolve) => {
+      if (tmpRoot) this._spliceCips(tmpRoot, processor);
+      resolve(
+        this.input.forEachCodeFile((fPath, fContent, isText) =>
+          isText
+            ? generateFile(fPath, fContent)
+            : output.add(fPath, fContent, true)
+        )
+      );
+    })
       .then(() => output.get())
       .finally(() => {
         if (!tmpRoot) return;
-        this.input.removeCodePath(cipCodePath);
+        this.input.removeCodePath(path.join(tmpRoot, "code"));
         fs.rmSync(tmpRoot, { recursive: true, force: true });
       });
+  }
+
+  /**
+   * Code insertion points: splices each `*.cipmain.*` file with its `*.cip.*` fragments in `tmpRoot`, and adds the
+   * result to the code paths, where it takes the place of the files that were spliced.
+   */
+  _spliceCips(tmpRoot, processor) {
+    const tmpPath = tmpRoot + path.sep;
+    this.input.copyTemplateCip(tmpPath, [CIP_MAIN, CIP]);
+    const inputCip = new LocalInput(tmpPath);
+    const outputTmp = new LocalOutput(tmpPath);
+
+    inputCip.forEachCodeFile((fPath, fContent) => {
+      if (!getFileName(fPath).includes(CIP_MAIN)) return;
+
+      // `<tmp>/<component>/__cip__/code/<file>` -> `code/<file>`
+      const file = fPath.slice(
+        fPath.indexOf(CIP_DIR + path.sep) + CIP_DIR.length + 1
+      );
+      const fragments = inputCip.findFile(file.replace("cipmain", "cip"));
+      const spliced = processor.process_cpi(
+        fContent,
+        CIP_DELIMITER,
+        {},
+        fragments
+      );
+      if (hasContent(spliced)) {
+        outputTmp.add(file.replace("cipmain.", "").replace("./", ""), spliced);
+      }
+    });
+    this.input.addCodePath(path.join(tmpRoot, "code"));
   }
 
   _prepareFeatures(productFeatures) {

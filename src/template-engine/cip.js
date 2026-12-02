@@ -7,42 +7,37 @@ import Delimiter from "./delimiter.js";
  */
 export function spliceCip({ main, fragments, start, end }) {
   const { regular, start: from, end: to } = new Delimiter(start, end);
-  const source = normalize(main);
-  const parts = fragments.map(normalize);
+  const markers = (text) => [...text.matchAll(regular)];
   const nameOf = (marker) =>
-    marker
-      .substring(marker.indexOf(from) + from.length, marker.indexOf(to))
+    marker[0]
+      .substring(marker[0].indexOf(from) + from.length, marker[0].indexOf(to))
       .trim();
 
-  let code = "";
-  let cursor = 0;
-  let match;
-  while ((match = regular.exec(source)) !== null) {
-    code += source.slice(cursor, match.index) + "\n";
-    const insertion = nameOf(match[0]);
-    for (const fragment of parts) {
-      // its own regular expression: the one of `main` is mid-scan
-      const inFragment = new Delimiter(start, end).regular;
-      let isFirst = true;
-      let open = 0;
-      let length = 0;
-      let found;
-      while ((found = inFragment.exec(fragment)) !== null) {
-        if (nameOf(found[0]) === insertion) {
-          if (isFirst) {
-            isFirst = false;
-            open = found.index;
-            length = found[0].length;
-            continue;
-          }
-          code += fragment.slice(open + length, found.index) + "\n";
-        } else {
-          isFirst = true;
-        }
+  // the code a fragment gives for a marker: what is between its first mark of that name and each of the next ones
+  const codeOf = (fragment, name) => {
+    let code = "";
+    let first = null;
+    for (const mark of markers(fragment)) {
+      if (nameOf(mark) !== name) {
+        first = null;
+      } else if (first === null) {
+        first = mark;
+      } else {
+        code +=
+          fragment.slice(first.index + first[0].length, mark.index) + "\n";
       }
     }
-    cursor = match.index + match[0].length;
-    regular.lastIndex = cursor;
+    return code;
+  };
+
+  const source = normalize(main);
+  const parts = fragments.map(normalize);
+  let code = "";
+  let cursor = 0;
+  for (const marker of markers(source)) {
+    code += source.slice(cursor, marker.index) + "\n";
+    code += parts.map((part) => codeOf(part, nameOf(marker))).join("");
+    cursor = marker.index + marker[0].length;
   }
   return code + source.slice(cursor);
 }

@@ -26,67 +26,38 @@ export function cli() {
     outputType = "folder",
     components,
   } = cli.flags;
-  const validation = cli.input.indexOf("validate") != -1;
+  const validation = cli.input.includes("validate");
 
-  if (!components) {
-    if (!(code && featureModel) && !zip) {
-      cli.showHelp();
-    }
-  } else if (!featureModel) {
-    cli.showHelp();
-  }
+  const hasInput = components ? featureModel : (code && featureModel) || zip;
+  if (!hasInput || !["folder", "zip"].includes(outputType)) cli.showHelp();
 
+  const options = {
+    code,
+    featureModel,
+    config,
+    extra,
+    modelTransformation,
+    verbose,
+    components,
+  };
   const enginePromise = zip
     ? JSZip.loadAsync(fs.readFileSync(zip)).then((zipFile) =>
-        cliZip(
-          zipFile,
-          code,
-          featureModel,
-          config,
-          extra,
-          modelTransformation,
-          verbose
-        )
+        cliZip(zipFile, options)
       )
-    : cliLocal(
-        code,
-        featureModel,
-        config,
-        extra,
-        modelTransformation,
-        verbose,
-        components
-      );
+    : cliLocal(options);
 
   enginePromise
-    .then((engine) => {
-      let productJson = {};
-      if (product) {
-        productJson = readJsonFromFile(product);
+    .then(async (engine) => {
+      const productJson = product ? readJsonFromFile(product) : {};
+
+      if (validation) await validate(engine, productJson);
+
+      if (outputType == "folder") {
+        await engine.generateProduct(output, productJson);
+        finish(output);
+      } else {
+        await writeZip(engine, productJson, output);
       }
-
-      const validated = validation
-        ? validate(engine, productJson)
-        : Promise.resolve();
-
-      return validated.then(() => {
-        if (outputType == "folder") {
-          return engine.generateProduct(output, productJson).then(finish);
-        } else if (outputType == "zip") {
-          let outputZip = output;
-          if (!outputZip.endsWith(".zip")) outputZip += ".zip";
-
-          fs.mkdirSync(path.dirname(outputZip), { recursive: true });
-          return engine.generateZip(productJson).then((zip) => {
-            zip
-              .generateNodeStream({ type: "nodebuffer", streamFiles: true })
-              .pipe(fs.createWriteStream(outputZip))
-              .on("finish", () => finish(outputZip));
-          });
-        } else {
-          cli.showHelp();
-        }
-      });
     })
     .catch((error) => {
       console.error(error instanceof Error ? error.message : error);
@@ -94,19 +65,25 @@ export function cli() {
     });
 }
 
-function finish(outputZip) {
-  console.log(`Product generated at ${outputZip}`);
+function finish(outputPath) {
+  console.log(`Product generated at ${outputPath}`);
   process.exit(0);
+}
+
+async function writeZip(engine, productJson, output) {
+  const outputZip = output.endsWith(".zip") ? output : output + ".zip";
+  fs.mkdirSync(path.dirname(outputZip), { recursive: true });
+
+  const zip = await engine.generateZip(productJson);
+  zip
+    .generateNodeStream({ type: "nodebuffer", streamFiles: true })
+    .pipe(fs.createWriteStream(outputZip))
+    .on("finish", () => finish(outputZip));
 }
 
 function cliZip(
   zip,
-  code,
-  featureModel,
-  config,
-  extra,
-  modelTransformation,
-  verbose
+  { code, featureModel, config, extra, modelTransformation, verbose }
 ) {
   return new DerivationEngine({
     zip,
@@ -119,45 +96,26 @@ function cliZip(
   });
 }
 
-function cliLocal(
+function cliLocal({
   code,
   featureModel,
   config,
   extra,
   modelTransformation,
   verbose,
-  components
-) {
-  let configJson = {};
-  if (config) {
-    configJson = readJsonFromFile(config);
-  }
-
-  let mt = null;
-  if (modelTransformation) {
-    mt = readFile(modelTransformation);
-  }
-
-  if (featureModel.endsWith("uvl")) {
-    return new DerivationEngine(
-      code,
-      featureModel,
-      configJson,
-      extra ? readFile(extra) : null,
-      mt,
-      verbose,
-      components ? readJsonFromFile(components) : null
-    );
-  } else {
-    return new DerivationEngine(
-      code,
-      readFile(featureModel),
-      configJson,
-      extra ? readFile(extra) : null,
-      mt,
-      verbose
-    );
-  }
+  components,
+}) {
+  // a UVL model is given as a path (it can import components), the other formats as text
+  const isUVL = featureModel.endsWith("uvl");
+  return new DerivationEngine(
+    code,
+    isUVL ? featureModel : readFile(featureModel),
+    config ? readJsonFromFile(config) : {},
+    extra ? readFile(extra) : null,
+    modelTransformation ? readFile(modelTransformation) : null,
+    verbose,
+    isUVL && components ? readJsonFromFile(components) : null
+  );
 }
 
 function validate(engine, productJson) {
