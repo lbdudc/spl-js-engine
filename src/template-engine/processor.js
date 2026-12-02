@@ -53,11 +53,18 @@ export default class Processor extends Engine {
     // eliminating superfluous spaces
     code = (code + 'return lines.join("");').replace(/[\r\t\n]/g, "");
 
-    return new Function("feature", "data", "context", code)(
-      this.features,
-      this.data,
-      context
-    );
+    let template;
+    try {
+      template = new Function("feature", "data", "context", code);
+    } catch (error) {
+      if (error instanceof SyntaxError && /\/\/(?!%)/.test(code)) {
+        // the lines of an annotation are joined, so a // comment hides all that follows it
+        error.message +=
+          " (hint: use /* */ comments inside annotations, a // comment swallows the rest of the template)";
+      }
+      throw error;
+    }
+    return template(this.features, this.data, context);
   }
 
   process_cpi(str, ext, context, contentCipList) {

@@ -74,7 +74,7 @@ export default class AnalysisReport {
 
   featuresByFile(path, byCount) {
     const ret = [];
-    const aux = this.results.get(path).feature;
+    const aux = this.results.get(path)?.feature || {};
 
     for (const featureName in aux) {
       ret.push({
@@ -182,9 +182,10 @@ export default class AnalysisReport {
       element = {
         file: filePath,
         count: Object.keys(aux[filePath].feature).length,
-        features: [],
+        features: Object.entries(aux[filePath].feature).map(
+          ([feature, count]) => ({ feature, count })
+        ),
       };
-      element.features.push({ feature: "aFeature", count: 2 });
       ret.push(element);
     }
 

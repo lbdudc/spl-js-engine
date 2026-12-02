@@ -38,12 +38,10 @@ export default class TemplateEngine {
   appendDelimiter(type, start, end) {
     if (this.delimiters[type]) {
       if (Array.isArray(this.delimiters[type])) {
-        this.delimiters[type].forEach((del) => {
-          if (del.start == start && del.end == end) {
-            return;
-          }
-        });
-        this.delimiters[type].push(new Delimiter(start, end));
+        const known = this.delimiters[type].some(
+          (del) => del.start == start && del.end == end
+        );
+        if (!known) this.delimiters[type].push(new Delimiter(start, end));
       } else {
         let oldStart = this.delimiters[type].start;
         let oldEnd = this.delimiters[type].end;
