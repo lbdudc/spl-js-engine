@@ -1,431 +1,299 @@
-import { UVLJavaScriptParser, FeatureModel } from "modular-uvl-parser";
+import path from "path";
+import {
+  UVLJavaScriptParser as Parser,
+  FeatureModel as UVLParser,
+} from "modular-uvl-parser";
 import FeatureModelSPL from "./feature-model.js";
 import Feature from "./feature.js";
 import { readJsonFromFile } from "../file-utils.js";
-import TYPE from "./feature-type.js";
+import { toUVL } from "./uvl-writer.js";
+
+/*
+ * Reads a UVL file into a feature model.
+ *
+ * - A plain model only has its own features (`readGroups`).
+ * - A modular model also imports components (`imports` + `components`, the folder of each one). The feature of a
+ *   component that the model uses (`comp.Feature`) is read from the model of that component (`importComponentFeature`)
+ *   and its features are named `alias.Feature`, where the alias is the `as` of the import or the namespace of the component.
+ */
 
 // UVL quotes names that are not plain identifiers: `"my-feature"`
 const unquote = (text) => text.replace(/^"([^"]*)"$/, "$1");
 
+// whether the attribute list `{abstract, hidden}` has the key without a value
+const hasAttribute = (attributes, key) =>
+  new RegExp(`[{,]\\s*${key}\\s*[,}]`).test(attributes);
+
+const withAlias = (alias, name) => (alias != null ? `${alias}.${name}` : name);
+
+const parseModel = (file) => new UVLParser(file).getFeatureModel();
+
+// the `name [as alias]` entries of the imports of a parsed model
+const importSpecs = (tree) => {
+  const section = tree.imports();
+  if (section === null) return [];
+  return section.children
+    .filter((line) => line instanceof Parser.ImportLineContext)
+    .flatMap((line) => line.children)
+    .map((spec) => ({
+      name: spec.ns.getText().trim(),
+      alias: spec.alias?.getText().trim() ?? null,
+      from: spec.pp?.getText().trim() || "",
+    }));
+};
+
+const namespaceOf = (tree) => {
+  const namespace = tree.namespace();
+  if (!(namespace instanceof Parser.NamespaceContext)) return null;
+  const reference = namespace.children.findLast(
+    (child) => child instanceof Parser.ReferenceContext
+  );
+  return reference?.getText() ?? null;
+};
+
+// how a group relates its features with their parent
+const GROUP_KINDS = [
+  [Parser.OrGroupContext, { type: "or", mandatory: false }],
+  [Parser.AlternativeGroupContext, { type: "alt", mandatory: false }],
+  [Parser.OptionalGroupContext, { type: "and", mandatory: false }],
+  [Parser.MandatoryGroupContext, { type: "and", mandatory: true }],
+];
+
+const EXACTLY_ONE = /^\[\s*1\s*(\.\.\s*1\s*)?\]$/;
+
+const groupKind = (group) => {
+  if (group instanceof Parser.CardinalityGroupContext) {
+    // `[1..1]` / `[1]` is an alternative; other ranges stay an or
+    const exactlyOne = EXACTLY_ONE.test(group.CARDINALITY().getText());
+    return { type: exactlyOne ? "alt" : "or", mandatory: false };
+  }
+  const kind = GROUP_KINDS.find(([Context]) => group instanceof Context);
+  if (!kind) throw new Error(`Unsupported UVL group: ${group.getText()}`);
+  return kind[1];
+};
+
+const featuresIn = (group) =>
+  group.children
+    .filter((spec) => spec instanceof Parser.GroupSpecContext)
+    .flatMap((spec) => spec.children)
+    .filter((child) => child instanceof Parser.FeatureContext);
+
+const CONSTRAINT_TYPES = [
+  [Parser.ImplicationConstraintContext, "imp"],
+  [Parser.OrConstraintContext, "disj"],
+  [Parser.NotConstraintContext, "not"],
+  [Parser.AndConstraintContext, "conj"],
+  [Parser.EquivalenceConstraintContext, "eq"],
+];
+
+const constraintType = (context) => {
+  const type = CONSTRAINT_TYPES.find(([Context]) => context instanceof Context);
+  if (!type) {
+    throw new Error(`Unsupported UVL constraint: ${context.getText()}`);
+  }
+  return type[1];
+};
+
 export default class UVLFeatureModel {
   constructor(filePathUVL, components) {
-    this.components = components;
     this.filePathUVL = filePathUVL;
+    this.components = components;
+    // the components already read: `{ import, alias }`
     this.imports = [];
     this.fm = null;
   }
 
-  // whether the attribute list `{abstract, hidden}` has the key without a value
-  static hasAttribute(attributes, key) {
-    return new RegExp(`[{,]\\s*${key}\\s*[,}]`).test(attributes);
+  static toUVL(featureModel) {
+    return toUVL(featureModel);
   }
 
-  static getAliasImport(childImport) {
-    return childImport.alias?.getText().trim() ?? null;
-  }
+  /** The imports of a model, and (when `components` is given) of the components it imports, depth first. */
+  static getUVLImports(modelPath, components) {
+    return importSpecs(parseModel(modelPath)).flatMap((spec) => {
+      if (components == null) return [spec];
 
-  static getUVLImports(featureModel, components) {
-    let paths = [];
-    const fm = new FeatureModel(featureModel);
-    const tree = fm.getFeatureModel();
-    const listImports = tree.imports();
-    if (listImports !== null) {
-      listImports.children.forEach((childImport) => {
-        if (childImport instanceof UVLJavaScriptParser.ImportLineContext) {
-          childImport.children.forEach((childImportLine) => {
-            let nameChildImport = childImportLine.ns.getText().trim();
-            let aliasChildImport =
-              UVLFeatureModel.getAliasImport(childImportLine);
-            let fromChildImport = childImportLine.pp?.getText().trim() || "";
-            paths.push({
-              name: nameChildImport,
-              alias: aliasChildImport,
-              from: fromChildImport,
-            });
-            if (components != null) {
-              let codePathImport = components[nameChildImport];
-              if (codePathImport == null) {
-                throw new Error(
-                  `The component "${nameChildImport}" is imported but is not in the components file`
-                );
-              }
-              paths.push(
-                ...UVLFeatureModel.getUVLImports(
-                  codePathImport + "/model.uvl",
-                  components
-                )
-              );
-            }
-          });
-        }
-      });
-    }
-    return paths;
-  }
-
-  getUVLFeatureModel() {
-    /*Main function*/
-    const featureModel = new FeatureModel(this.filePathUVL);
-    const tree = featureModel.getFeatureModel();
-    this.getUVLFeature(tree);
-    this.getUVLConstraints(tree);
-    return this.fm;
-  }
-
-  getUVLFeature(tree) {
-    const listFeatures = tree.features();
-    const listImports = tree.imports();
-    if (listFeatures !== null) {
-      const feature = listFeatures.feature();
-      this.fm = new FeatureModelSPL(unquote(feature.getChild(0).getText()));
-      this.getUVLFeatureChildren(feature.group(), this.fm, listImports, null);
-    }
-  }
-
-  getNamespace(tree) {
-    const namespace = tree.namespace();
-    let name = null;
-    if (namespace instanceof UVLJavaScriptParser.NamespaceContext) {
-      namespace.children.forEach((child) => {
-        if (child instanceof UVLJavaScriptParser.ReferenceContext) {
-          name = child.getText();
-          return true;
-        }
-      });
-    }
-    return name;
-  }
-
-  getContextType(group) {
-    let type = "";
-    switch (true) {
-      case group instanceof UVLJavaScriptParser.OrGroupContext:
-        type = "or";
-        break;
-      case group instanceof UVLJavaScriptParser.AlternativeGroupContext:
-        type = "alt";
-        break;
-      case group instanceof UVLJavaScriptParser.OptionalGroupContext:
-        type = "optional";
-        break;
-      case group instanceof UVLJavaScriptParser.MandatoryGroupContext:
-        type = "mandatory";
-        break;
-      case group instanceof UVLJavaScriptParser.CardinalityGroupContext:
-        // `[1..1]` / `[1]` is an alternative; other ranges stay an or
-        type = /^\[\s*1\s*(\.\.\s*1\s*)?\]$/.test(group.CARDINALITY().getText())
-          ? "alt"
-          : "or";
-        break;
-      default:
-        console.log("Tipo de variable desconocido");
-    }
-    return type;
-  }
-
-  getUVLFeatureChildren(group, parent, listImports, aliasImport) {
-    group.forEach((f1) => {
-      const typeChild = this.getContextType(f1);
-      const typeFinal =
-        typeChild == "mandatory" || typeChild == "optional" ? "and" : typeChild;
-      f1.children.forEach((groupSpec) => {
-        if (groupSpec instanceof UVLJavaScriptParser.GroupSpecContext) {
-          groupSpec.children.forEach((featureContext) => {
-            if (featureContext instanceof UVLJavaScriptParser.FeatureContext) {
-              const referenceContext = featureContext.getChild(0);
-              if (referenceContext.getChildCount() == 1) {
-                const _group = featureContext.group();
-                const attributes = featureContext.attributes()?.getText() || "";
-                let newFeature = {
-                  disabled: false,
-                  mandatory: typeChild == "mandatory" ? true : false,
-                  abstract: UVLFeatureModel.hasAttribute(
-                    attributes,
-                    "abstract"
-                  ),
-                  hidden: UVLFeatureModel.hasAttribute(attributes, "hidden"),
-                  name:
-                    aliasImport != null
-                      ? aliasImport + "." + unquote(referenceContext.getText())
-                      : unquote(referenceContext.getText()),
-                };
-                const _feature = Feature.fromUVL(newFeature, parent, typeFinal);
-                this.getUVLFeatureChildren(
-                  _group,
-                  _feature,
-                  listImports,
-                  aliasImport
-                );
-              } else {
-                let nameImport = referenceContext.getChild(0).getText().trim();
-                let nameFeature = referenceContext.getChild(2).getText().trim();
-                this.getUVLImport(listImports, nameImport, nameFeature, parent);
-              }
-            }
-          });
-        }
-      });
+      const dir = components[spec.name];
+      if (dir == null) {
+        throw new Error(
+          `The component "${spec.name}" is imported but is not in the components file`
+        );
+      }
+      return [
+        spec,
+        ...UVLFeatureModel.getUVLImports(
+          path.join(dir, "model.uvl"),
+          components
+        ),
+      ];
     });
   }
 
-  getUVLImport(listImports, nameImport, nameFeature, parent) {
-    if (listImports !== null) {
-      listImports.children.forEach((childImport) => {
-        if (childImport instanceof UVLJavaScriptParser.ImportLineContext) {
-          childImport.children.forEach((childImportLine) => {
-            let nameChildImport = childImportLine.ns.getText().trim();
-            let aliasChildImport =
-              UVLFeatureModel.getAliasImport(childImportLine);
-            let codePathImport = this.components[nameChildImport];
-            if (codePathImport == null) {
-              return;
-            }
-            const fm_ = new FeatureModel(codePathImport + "/model.uvl");
-            const tree_import = fm_.getFeatureModel();
-            let namespaceImport = this.getNamespace(tree_import);
-            const aliasImport = aliasChildImport ?? namespaceImport;
-            if (nameChildImport == nameImport || aliasImport == nameImport) {
-              if (
-                this.imports.some(
-                  (importObj) =>
-                    importObj.import === nameImport ||
-                    importObj.alias === nameImport
-                )
-              ) {
-                return;
-              } else {
-                this.imports.push({
-                  import: nameChildImport,
-                  alias: aliasImport,
-                });
-              }
-              const _listFeatures = tree_import.features();
-              const _listImports = tree_import.imports();
-              if (_listImports !== null) {
-                try {
-                  let comp = readJsonFromFile(
-                    codePathImport + "/components.json"
-                  );
-                  if (comp) {
-                    Object.assign(this.components, comp);
-                  }
-                } catch (error) {
-                  throw new Error(
-                    `Error reading the JSON file '${codePathImport}/components.json': ${
-                      error.message ?? error
-                    }`
-                  );
-                }
-              }
-              if (_listFeatures !== null) {
-                const feature = _listFeatures.feature();
-                let group = feature.group();
-                let _feature = null;
-                if (feature.getChild(0).getText() == nameFeature) {
-                  let newFeature = {
-                    disabled: false,
-                    mandatory: false,
-                    name:
-                      aliasImport != null
-                        ? aliasImport + "." + nameFeature
-                        : nameFeature,
-                  };
-                  _feature = Feature.fromUVL(newFeature, parent, "and");
-                  this.getUVLFeatureChildren(
-                    group,
-                    _feature,
-                    _listImports,
-                    aliasImport
-                  );
-                  this.getUVLConstraints(tree_import);
-                }
-              }
-            }
-          });
+  getUVLFeatureModel() {
+    const tree = parseModel(this.filePathUVL);
+    this.readRootFeature(tree);
+    this.readConstraints(tree);
+    return this.fm;
+  }
+
+  ///////////////
+  // Features //
+  ///////////////
+
+  readRootFeature(tree) {
+    const features = tree.features();
+    if (features === null) return;
+
+    const root = features.feature();
+    this.fm = new FeatureModelSPL(unquote(root.getChild(0).getText()));
+    this.readGroups(root.group(), this.fm, {
+      imports: importSpecs(tree),
+      alias: null,
+    });
+  }
+
+  /**
+   * `scope` is where the groups are written: the imports of that model and the alias of the component it is
+   * (null for the model being read), which prefixes the names of its features.
+   */
+  readGroups(groups, parent, scope) {
+    for (const group of groups) {
+      const { type, mandatory } = groupKind(group);
+      for (const featureContext of featuresIn(group)) {
+        const reference = featureContext.getChild(0);
+        if (reference.getChildCount() === 1) {
+          this.readFeature(featureContext, parent, type, mandatory, scope);
+        } else {
+          this.importComponentFeature(reference, parent, scope);
         }
-      });
+      }
     }
   }
 
-  getConstraintType(contraintContext) {
-    let type = "";
-    switch (true) {
-      case contraintContext instanceof
-        UVLJavaScriptParser.ImplicationConstraintContext:
-        type = "imp";
-        break;
-      case contraintContext instanceof UVLJavaScriptParser.OrConstraintContext:
-        type = "disj";
-        break;
-      //case contraintContext instanceof UVLJavaScriptParser.ParenthesisConstraintContext:
-      //  type = 'and'
-      //  break;
-      case contraintContext instanceof UVLJavaScriptParser.NotConstraintContext:
-        type = "not";
-        break;
-      case contraintContext instanceof UVLJavaScriptParser.AndConstraintContext:
-        type = "conj";
-        break;
-      case contraintContext instanceof
-        UVLJavaScriptParser.EquivalenceConstraintContext:
-        type = "eq";
-        break;
-      default:
-        throw new Error(
-          `Unsupported UVL constraint: ${contraintContext.getText()}`
-        );
-    }
-    return type;
+  readFeature(context, parent, type, mandatory, scope) {
+    const attributes = context.attributes()?.getText() || "";
+    const feature = Feature.fromUVL(
+      {
+        disabled: false,
+        mandatory,
+        abstract: hasAttribute(attributes, "abstract"),
+        hidden: hasAttribute(attributes, "hidden"),
+        name: withAlias(scope.alias, unquote(context.getChild(0).getText())),
+      },
+      parent,
+      type
+    );
+    this.readGroups(context.group(), feature, scope);
   }
 
-  processDetailConstraints(constraint) {
-    let textParts = unquote(constraint.getText()).split(".");
-    if (textParts.length > 1) {
-      textParts = this.imports.some(
-        (importObj) => importObj.import === textParts[textParts.length - 2]
-      )
-        ? textParts[textParts.length - 1]
-        : textParts.slice(-2).join(".");
-    } else {
-      textParts = textParts[textParts.length - 1];
+  ///////////////////////////////
+  // Components (modular UVL) //
+  ///////////////////////////////
+
+  /** `comp.Feature`: the feature `Feature`, root of the model of the component `comp`, as a child of `parent`. */
+  importComponentFeature(reference, parent, scope) {
+    const usedName = reference.getChild(0).getText().trim();
+    const featureName = reference.getChild(2).getText().trim();
+
+    for (const spec of scope.imports) {
+      const dir = this.components[spec.name];
+      if (dir == null) continue;
+
+      const tree = parseModel(path.join(dir, "model.uvl"));
+      const alias = spec.alias ?? namespaceOf(tree);
+      const isUsed = spec.name === usedName || alias === usedName;
+      if (!isUsed || this.isImported(usedName)) continue;
+
+      this.imports.push({ import: spec.name, alias });
+      this.addNestedComponents(dir, tree);
+      this.readComponentRoot(tree, featureName, alias, parent);
     }
-    return textParts;
   }
 
-  getUVLDetailConstraints(constraintContext) {
+  isImported(name) {
+    return this.imports.some((i) => i.import === name || i.alias === name);
+  }
+
+  // a component that imports others brings the folders of them in its `components.json`
+  addNestedComponents(dir, tree) {
+    if (tree.imports() === null) return;
+
+    const file = path.join(dir, "components.json");
+    try {
+      Object.assign(this.components, readJsonFromFile(file));
+    } catch (error) {
+      throw new Error(
+        `Error reading the JSON file '${file}': ${error.message ?? error}`
+      );
+    }
+  }
+
+  readComponentRoot(tree, featureName, alias, parent) {
+    const features = tree.features();
+    if (features === null) return;
+
+    const root = features.feature();
+    if (root.getChild(0).getText() !== featureName) return;
+
+    const feature = Feature.fromUVL(
+      {
+        disabled: false,
+        mandatory: false,
+        name: withAlias(alias, featureName),
+      },
+      parent,
+      "and"
+    );
+    this.readGroups(root.group(), feature, {
+      imports: importSpecs(tree),
+      alias,
+    });
+    this.readConstraints(tree);
+  }
+
+  /////////////////
+  // Constraints //
+  /////////////////
+
+  readConstraints(tree) {
+    const section = tree.constraints();
+    if (section === null) return;
+
+    section.children
+      .filter((line) => line instanceof Parser.ConstraintLineContext)
+      .flatMap((line) => line.children)
+      .filter((context) => context instanceof Parser.ConstraintContext)
+      .forEach((context) =>
+        this.fm.constraintSet.fromUVL(this.constraintToJson(context))
+      );
+  }
+
+  constraintToJson(context) {
     // `(a & b)` is what is inside
-    if (
-      constraintContext instanceof
-      UVLJavaScriptParser.ParenthesisConstraintContext
-    ) {
-      return this.getUVLDetailConstraints(constraintContext.getChild(1));
+    if (context instanceof Parser.ParenthesisConstraintContext) {
+      return this.constraintToJson(context.getChild(1));
     }
-    if (
-      constraintContext instanceof UVLJavaScriptParser.LiteralConstraintContext
-    ) {
-      return {
-        name: "var",
-        val: this.processDetailConstraints(constraintContext),
-      };
+    if (context instanceof Parser.LiteralConstraintContext) {
+      return { name: "var", val: this.referencedFeature(context.getText()) };
     }
-    const type = this.getConstraintType(constraintContext);
+
     // `!a` has its operand after the operator, binary ones on each side
     const operands =
-      constraintContext instanceof UVLJavaScriptParser.NotConstraintContext
-        ? [1]
-        : [0, 2];
+      context instanceof Parser.NotConstraintContext ? [1] : [0, 2];
     return {
-      name: type,
+      name: constraintType(context),
       children: operands.map((index) =>
-        this.getUVLDetailConstraints(constraintContext.getChild(index))
+        this.constraintToJson(context.getChild(index))
       ),
     };
   }
 
-  getUVLConstraints(tree) {
-    const listContrains = tree.constraints();
-    if (listContrains !== null) {
-      listContrains.children.forEach((contraint) => {
-        if (contraint instanceof UVLJavaScriptParser.ConstraintLineContext) {
-          contraint.children.forEach((contraintContext) => {
-            if (
-              contraintContext instanceof UVLJavaScriptParser.ConstraintContext
-            ) {
-              let newContraint = this.getUVLDetailConstraints(contraintContext);
-              this.fm.constraintSet.fromUVL(newContraint);
-            }
-          });
-        }
-      });
-    }
-  }
+  // `comp.A` through the name of an imported component is the feature `A`; any other prefix stays: `alias.A`
+  referencedFeature(text) {
+    const parts = unquote(text).split(".");
+    if (parts.length === 1) return parts[0];
 
-  static toUVL(featureModel) {
-    return (
-      UVLFeatureModel.readFeatures(featureModel, "features", 0) +
-      UVLFeatureModel.readConstraints(featureModel)
-    );
-  }
-
-  static readFeatures(feature, result, tabCount) {
-    tabCount += 1;
-    result +=
-      "\n" +
-      "\t".repeat(tabCount) +
-      this.uvlName(feature.name.trim()) +
-      this.readAttributes(feature);
-    tabCount += 1;
-    let mandatory = false;
-    let relationName = null;
-    feature.features.forEach((featureNode, index) => {
-      if (
-        featureNode.mandatory & !mandatory ||
-        !featureNode.mandatory & mandatory ||
-        index === 0
-      ) {
-        relationName = this.serializeType(feature.type, featureNode.mandatory);
-        if (relationName !== "") {
-          result += "\n" + "\t".repeat(tabCount) + relationName;
-        }
-      }
-      mandatory = featureNode.mandatory;
-      result = this.readFeatures(featureNode, result, tabCount);
-    });
-    return result;
-  }
-
-  static readAttributes(feature) {
-    const attributes = [];
-    if (feature.abstract) attributes.push("abstract");
-    if (feature.hidden) attributes.push("hidden");
-    return attributes.length > 0 ? ` {${attributes.join(", ")}}` : "";
-  }
-
-  static serializeType(type, mandatory) {
-    let result = "";
-    if (mandatory) {
-      result = "mandatory";
-    } else if (type == TYPE.ALT) {
-      result = "alternative";
-    } else if (type == TYPE.AND) {
-      result = "optional";
-    } else if (type == TYPE.OR) {
-      result = "or";
-    } else if (type == TYPE.FEATURE) {
-      result = "";
-    }
-    return result;
-  }
-
-  static readConstraints(featureModel) {
-    let result = "";
-    const constraints = featureModel.constraintSet.constraints;
-    if (constraints && constraints.length > 0) {
-      result = "constraints";
-      constraints.forEach((constraint) => {
-        const constraintText = this.serializeConstraint(constraint);
-        result += "\n\t" + constraintText;
-      });
-    }
-    return result == "" ? "" : "\n" + result;
-  }
-
-  static serializeConstraint(ctc) {
-    if (ctc.feature !== undefined) return UVLFeatureModel.uvlName(ctc.feature);
-    if (ctc.constraint !== undefined) {
-      return "!" + UVLFeatureModel.serializeConstraint(ctc.constraint);
-    }
-    const first = UVLFeatureModel.serializeConstraint(ctc.first);
-    const second = UVLFeatureModel.serializeConstraint(ctc.second);
-    // UVL has no xor
-    if (ctc.type === "alt")
-      return `((${first} | ${second}) & !(${first} & ${second}))`;
-    const symbol = { and: "&", or: "|" }[ctc.type] ?? ctc.symbol;
-    return `(${first} ${symbol} ${second})`;
-  }
-
-  // plain when it can be, else in double quotes
-  static uvlName(name) {
-    return /^[A-Za-z][A-Za-z0-9_.]*$/.test(name) ? name : `"${name}"`;
+    const [owner, name] = parts.slice(-2);
+    const isComponentName = this.imports.some((i) => i.import === owner);
+    return isComponentName ? name : `${owner}.${name}`;
   }
 }
