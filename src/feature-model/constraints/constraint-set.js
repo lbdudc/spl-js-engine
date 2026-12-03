@@ -18,9 +18,20 @@ export default class constraintSet {
     return this.constraints.length > 0;
   }
 
-  checkConstraints(namesOfSelectedFeatures) {
+  // adds what the rules need, until nothing changes: what a rule adds can satisfy another one
+  completeConstraints(namesOfSelectedFeatures) {
     const helper = new EvaluationHelper(namesOfSelectedFeatures);
+    let size;
+    do {
+      size = helper.added.length;
+      this.constraints.forEach((c) => c.evaluate(helper));
+    } while (helper.added.length !== size);
+    return helper.added;
+  }
 
+  // throws when a rule is not met by the selection
+  assertConstraints(namesOfSelectedFeatures) {
+    const helper = new EvaluationHelper(namesOfSelectedFeatures);
     const constraintsNotMet = this.constraints
       .filter((c) => !c.evaluate(helper))
       .join(", ");
@@ -30,8 +41,12 @@ export default class constraintSet {
         `Constraints ${constraintsNotMet} not met`
       );
     }
+  }
 
-    return helper.added;
+  checkConstraints(namesOfSelectedFeatures) {
+    const completed = this.completeConstraints(namesOfSelectedFeatures);
+    this.assertConstraints(completed);
+    return completed;
   }
 
   toString() {

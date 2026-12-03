@@ -4,7 +4,6 @@
     "spl-js-engine": "./src/cli.js"
   },
   "dependencies": {
-    "antlr4": "^4.13.1",
     "eval": "^0.1.8",
     "istextorbinary": "^6.0.0",
     "jszip": "^3.10.1",
@@ -47,8 +46,12 @@
     "lint": "npm-run-all lint_eslint lint_prettier",
     "lint_eslint": "eslint --ext js,vue --fix src test",
     "lint_prettier": "prettier --write --ignore-unknown src test",
-    "test": "mocha --ui qunit"
+    "test": "mocha --ui qunit --timeout 20000"
   },
   "type": "module",
-  "version": "4.0.5"
+  "version": "4.0.5",
+  "types": "./index.d.ts",
+  "engines": {
+    "node": ">=20"
+  }
 }

@@ -8,220 +8,134 @@ export default class AnalysisReport {
     this.results.set(filePath, result);
   }
 
+  // the counts of all the files together
   short() {
-    const ret = { feature: {}, data: {} };
-
-    this.results.forEach((value) => {
-      for (const featureName in value.feature) {
-        if (!Object.prototype.hasOwnProperty.call(ret.feature, featureName)) {
-          ret.feature[featureName] = 0;
-        }
-        ret.feature[featureName] += value.feature[featureName];
-      }
-
-      for (const dataName in value.data) {
-        if (!Object.prototype.hasOwnProperty.call(ret.data, dataName)) {
-          ret.data[dataName] = 0;
-        }
-        ret.data[dataName] += value.data[dataName];
-      }
-    });
-
-    return ret;
+    const total = { feature: {}, data: {} };
+    for (const { feature, data } of this.results.values()) {
+      addCounts(total.feature, feature);
+      addCounts(total.data, data);
+    }
+    return total;
   }
 
   long() {
-    const ret = {};
-
-    this.results.forEach((value, key) => {
-      ret[key] = value;
-    });
-
-    return ret;
+    return Object.fromEntries(this.results);
   }
 
   filesByFeature(aFeature) {
-    const ret = [];
-
-    this.results.forEach((value, key) => {
-      for (const featureName in value.feature) {
-        if (featureName == aFeature) {
-          ret.push(key);
-        }
-      }
-    });
-
-    return ret;
+    return this.filesWith("feature", aFeature).map(([path]) => path);
   }
 
   filesByFeatureLong(aFeature, byCount) {
-    const ret = [];
-
-    this.results.forEach((value, key) => {
-      for (const featureName in value.feature) {
-        if (featureName == aFeature) {
-          ret.push({ path: key, count: value.feature[featureName] });
-        }
-      }
-    });
-
-    if (byCount) {
-      ret.sort(sortByCount);
-    }
-
-    return ret;
+    const files = this.filesWith("feature", aFeature).map(([path, found]) => ({
+      path,
+      count: found.feature[aFeature],
+    }));
+    return sortedIf(files, byCount);
   }
 
   featuresByFile(path, byCount) {
-    const ret = [];
-    const aux = this.results.get(path).feature;
-
-    for (const featureName in aux) {
-      ret.push({
-        featureName: featureName,
-        count: aux[featureName],
-      });
-    }
-
-    if (byCount) {
-      ret.sort(sortByCount);
-    }
-
-    return ret;
+    const found = this.results.get(path)?.feature || {};
+    const features = Object.entries(found).map(([featureName, count]) => ({
+      featureName,
+      count,
+    }));
+    return sortedIf(features, byCount);
   }
 
-  filesByData(aProprety) {
-    const ret = [];
+  filesByData(aProperty) {
+    return this.filesWith("data", aProperty).map(([path]) => path);
+  }
 
-    this.results.forEach((value, key) => {
-      for (const propertyname in value.data) {
-        if (propertyname == aProprety) {
-          ret.push(key);
-        }
-      }
-    });
-
-    return ret;
+  // the `[path, analysis]` of the files that use a feature (`kind` "feature") or a data property (`kind` "data")
+  filesWith(kind, name) {
+    return [...this.results].filter(([, found]) =>
+      Object.hasOwn(found[kind], name)
+    );
   }
 
   checkAnnotatedFeaturesConsistency() {
     const found = Object.keys(this.short().feature);
-    const expected = this.featureModel.featureList
+    const features = this.featureModel.featureList
       .map((featureName) => this.featureModel.get(featureName))
-      .filter((feature) => !feature.abstract)
-      .map((feature) => feature.name);
-    const expectedWithoutChildren = this.featureModel.featureList
-      .map((featureName) => this.featureModel.get(featureName))
-      .filter((feature) => !feature.abstract)
+      .filter((feature) => !feature.abstract);
+    const expected = features.map((feature) => feature.name);
+    const expectedLeaves = features
       .filter((feature) => feature.features.length == 0)
       .map((feature) => feature.name);
 
-    const res = {
+    // features found in code but not in the feature model are errors
+    const surplus = found.filter((f) => !expected.includes(f));
+    // features of the feature model not found in the code are warnings
+    const missing = expectedLeaves.filter((f) => !found.includes(f));
+
+    return {
       surplus: {
         desc: "features found in code but not in feature model",
-        values: found.filter((f) => expected.indexOf(f) == -1),
+        values: surplus,
+        count: surplus.length,
       },
       missing: {
         desc: "child features found in feature model but not in code",
-        values: expectedWithoutChildren.filter((f) => found.indexOf(f) == -1),
+        values: missing,
+        count: missing.length,
       },
     };
-
-    // features found in code but not in feature model are errors
-    res.surplus.count = res.surplus.values.length;
-
-    // feature in feature model not found are warnings
-    res.missing.count = res.missing.values.length;
-
-    return res;
   }
 
   checkAnnotatedDataConsistency(productData) {
     const found = Object.keys(this.short().data);
     const expected = propertyNames(productData.data);
 
-    const res = {
-      surplus: found.filter((f) => expected.indexOf(f) == -1),
-      missing: expected.filter((f) => found.indexOf(f) == -1),
+    // data parameters found in code but not in the product spec are errors
+    const surplus = found.filter((f) => !expected.includes(f));
+    // data parameters of the product spec not found in the code are warnings
+    const missing = expected.filter((f) => !found.includes(f));
+
+    return {
+      surplus,
+      missing,
+      errors: surplus.length,
+      warnings: missing.length,
     };
-
-    // data parameters found in code but not in product spec are errors
-    res.errors = res.surplus.length;
-
-    //data parameters in product spec but not in code are warnings
-    res.warnings = res.missing.length;
-
-    return res;
   }
 
   listFeatures(byCount) {
-    const ret = [];
-    const aux = this.short().feature;
-
-    for (const featureName in aux) {
-      ret.push({
-        feature: featureName,
-        count: aux[featureName],
-        files: this.filesByFeatureLong(featureName, byCount),
-      });
-    }
-
-    if (byCount) {
-      ret.sort(sortByCount);
-    }
-
-    return ret;
+    const features = Object.entries(this.short().feature).map(
+      ([feature, count]) => ({
+        feature,
+        count,
+        files: this.filesByFeatureLong(feature, byCount),
+      })
+    );
+    return sortedIf(features, byCount);
   }
 
   listFiles(byCount) {
-    const ret = [];
-    const aux = this.long();
-    let element;
-
-    for (const filePath in aux) {
-      element = {
-        file: filePath,
-        count: Object.keys(aux[filePath].feature).length,
-        features: [],
-      };
-      element.features.push({ feature: "aFeature", count: 2 });
-      ret.push(element);
-    }
-
-    if (byCount) {
-      ret.sort(sortByCount);
-    }
-
-    return ret;
+    const files = Object.entries(this.long()).map(([file, { feature }]) => ({
+      file,
+      count: Object.keys(feature).length,
+      features: Object.entries(feature).map(([feature, count]) => ({
+        feature,
+        count,
+      })),
+    }));
+    return sortedIf(files, byCount);
   }
 }
 
-const sortByCount = (a, b) => {
-  if (a.count > b.count) return -1;
-  if (a.count < b.count) return 1;
-  return 0;
+const addCounts = (total, counts) => {
+  for (const [name, count] of Object.entries(counts)) {
+    total[name] = (Object.hasOwn(total, name) ? total[name] : 0) + count;
+  }
 };
 
-function propertyNames(obj, array, stack) {
-  if (!obj) {
-    return [];
-  }
+const sortedIf = (list, byCount) =>
+  byCount ? list.sort((a, b) => b.count - a.count) : list;
 
-  if (!array) {
-    array = [];
-  }
-
-  Object.keys(obj).forEach((property) => {
-    if (typeof obj[property] == "object") {
-      propertyNames(
-        obj[property],
-        array,
-        stack ? stack + "." + property : property
-      );
-    } else {
-      array.push(stack ? stack + "." + property : property);
-    }
+// `{ a: { b: 1 }, c: 2 }` -> ["a.b", "c"]
+const propertyNames = (obj, prefix = "") =>
+  Object.entries(obj ?? {}).flatMap(([name, value]) => {
+    const path = prefix ? `${prefix}.${name}` : name;
+    return typeof value == "object" ? propertyNames(value, path) : [path];
   });
-
-  return array;
-}

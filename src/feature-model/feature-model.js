@@ -81,6 +81,13 @@ export default class FeatureModel extends Feature {
       namesOfSelectedFeatures = [this.name];
     }
 
+    // the input can repeat a feature (names are looked up without case): only new features count as progress
+    namesOfSelectedFeatures = [
+      ...new Map(
+        namesOfSelectedFeatures.map((n) => [n.toLowerCase(), n])
+      ).values(),
+    ];
+
     let errorCounter = 0;
     let auxLength = -1;
     while (auxLength != namesOfSelectedFeatures.length) {
@@ -91,7 +98,7 @@ export default class FeatureModel extends Feature {
           namesOfSelectedFeatures
         );
 
-      namesOfSelectedFeatures = this.constraintSet.checkConstraints(
+      namesOfSelectedFeatures = this.constraintSet.completeConstraints(
         namesOfSelectedFeatures
       );
 
@@ -102,6 +109,9 @@ export default class FeatureModel extends Feature {
         );
       }
     }
+
+    // the rules are checked once the tree and the rules agree on the selection
+    this.constraintSet.assertConstraints(namesOfSelectedFeatures);
 
     try {
       this._validateAltFeaturesFromSelection(namesOfSelectedFeatures);
@@ -248,8 +258,8 @@ export default class FeatureModel extends Feature {
     const featureSet = new Set(this._getFeaturesFromNames(selectedFeatures));
     let auxLenght = -1;
 
-    while (auxLenght != featureSet.length) {
-      auxLenght = featureSet.length;
+    while (auxLenght != featureSet.size) {
+      auxLenght = featureSet.size;
 
       featureSet.forEach((f) => {
         if (f.parent != null) {

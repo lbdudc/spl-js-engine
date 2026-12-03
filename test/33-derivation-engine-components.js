@@ -16,6 +16,9 @@ suite("#DerivationEngine: UVL and Components");
 beforeEach(removeTmpFolder);
 afterEach(removeTmpFolder);
 
+const allNames = (features) =>
+  features.flatMap((f) => [f.name, ...allNames(f.features || [])]);
+
 test("Create a product with UVL format", async () => {
   const engine = await new DerivationEngine(
     p("simpleSPLwithUVL/code"),
@@ -202,7 +205,7 @@ test("testing uvl generation with constraints", () => {
   assert.deepEqual(fm.toUVL(), expected);
 });
 
-test("testing uvl generation with constraints and components", async () => {
+test("testing uvl generation rejects a model with components", async () => {
   const components = {
     componentA: p("simpleSPLwithComponentsImportNamespace/componentA"),
     componentB: p("simpleSPLwithComponentsImportNamespace/componentB"),
@@ -214,12 +217,11 @@ test("testing uvl generation with constraints and components", async () => {
   });
 
   const fm = engine.featureModel;
-  const expected = readFile(p("feature-model/modelwithconstraint.uvl"));
-
-  assert.deepEqual(fm.toUVL(), expected);
+  // the component features have a dot in their name, which UVL cannot hold without the imports
+  assert.throws(() => fm.toUVL(), /Cannot write ".*" as UVL/);
 });
 
-test("testing uvl generation with constraints and components2", async () => {
+test("testing uvl generation rejects a model with components2", async () => {
   const components = {
     componentC: p("simpleSPLwithComponentsImportNamespace/componentC"),
     componentD: p("simpleSPLwithComponentsImportNamespace/componentD"),
@@ -232,9 +234,8 @@ test("testing uvl generation with constraints and components2", async () => {
   });
 
   const fm = engine.featureModel;
-  const expected = readFile(p("feature-model/modelwithconstraint2.uvl"));
-
-  assert.deepEqual(fm.toUVL(), expected);
+  // the component features have a dot in their name, which UVL cannot hold without the imports
+  assert.throws(() => fm.toUVL(), /Cannot write ".*" as UVL/);
 });
 
 test("testing uvl generation with imply constraint", async () => {
@@ -248,18 +249,7 @@ test("testing uvl generation with imply constraint", async () => {
   });
 
   const fm = engine.featureModel;
-  const features = fm.features.flatMap((f) =>
-    (function getAllNames(featuresList) {
-      const names = [];
-      for (const feature of featuresList) {
-        names.push(feature.name);
-        if (feature.features && feature.features.length > 0) {
-          names.push(...getAllNames(feature.features));
-        }
-      }
-      return names;
-    })(f.features)
-  );
+  const features = fm.features.flatMap((f) => allNames(f.features));
 
   const expected = JSON.parse(
     readFile(p("feature-model/simpleConstraintFeatures.json"))
@@ -279,18 +269,7 @@ test("testing uvl generation with imply constraint from different modules", asyn
   });
 
   const fm = engine.featureModel;
-  const features = fm.features.flatMap((f) =>
-    (function getAllNames(featuresList) {
-      const names = [];
-      for (const feature of featuresList) {
-        names.push(feature.name);
-        if (feature.features && feature.features.length > 0) {
-          names.push(...getAllNames(feature.features));
-        }
-      }
-      return names;
-    })(f.features)
-  );
+  const features = fm.features.flatMap((f) => allNames(f.features));
 
   const expected = JSON.parse(
     readFile(p("feature-model/simpleConstraintFeatures2Modules.json"))
@@ -344,5 +323,25 @@ test("testing uvl generation with negation constraints using two components", as
     {
       message: /Constraints \(featureA => !featureC\) not met/,
     }
+  );
+});
+
+test("The first component is the main code path", async () => {
+  const components = {
+    componentA: p("simpleSPLwithComponents/componentA"),
+    componentB: p("simpleSPLwithComponents/componentB"),
+  };
+
+  const engine = await new DerivationEngine({
+    featureModel: p("simpleSPLwithComponents/model.uvl"),
+    components,
+  });
+
+  assert.deepEqual(
+    engine.input.codePath.filter(Boolean).map((c) => c.replace(/\\/g, "/")),
+    [
+      p("simpleSPLwithComponents/componentA/code"),
+      p("simpleSPLwithComponents/componentB/code"),
+    ].map((c) => c.replace(/\\/g, "/"))
   );
 });

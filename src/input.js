@@ -3,6 +3,9 @@ import { readFile, walkDir, isNode, copyFile } from "./file-utils.js";
 import { getExtension } from "./file-utils.js";
 import path from "path";
 
+// folder of the temporary copy where the code insertion points of a component are spliced
+export const CIP_DIR = "__cip__";
+
 class Input {
   constructor() {
     this.handledExtensions = [];
@@ -32,7 +35,8 @@ export class ZipInput extends Input {
   constructor(zipFile, codePath) {
     super();
     this.zip = zipFile;
-    this.codePath = codePath;
+    // `code/` and `code` are the same folder
+    this.codePath = codePath.replace(/[\\/]+$/, "");
     this.ignore = [];
     this.zipType = isNode ? "nodebuffer" : "blob";
   }
@@ -42,6 +46,9 @@ export class ZipInput extends Input {
   }
 
   get(path) {
+    if (!this.exists(path)) {
+      return Promise.reject(new Error(`${path} not found in the zip file`));
+    }
     return this.zip.files[path].async("string");
   }
 
@@ -50,31 +57,25 @@ export class ZipInput extends Input {
   }
 
   forEachCodeFile(cb) {
-    const filePaths = Object.keys(this.zip.files)
-      .filter((fPath) => fPath.startsWith(this.codePath))
-      .filter((fPath) => !this.zip.files[fPath].dir)
-      .filter(
-        (fPath) =>
-          !fPath.split(path.sep).filter((f) => this.ignore.includes(f)).length
-      );
-    const promises = [];
+    const isIgnored = (fPath) =>
+      fPath.split("/").some((name) => this.ignore.includes(name));
+    const filePaths = Object.keys(this.zip.files).filter(
+      (fPath) =>
+        fPath.startsWith(this.codePath + "/") &&
+        !this.zip.files[fPath].dir &&
+        !isIgnored(fPath)
+    );
 
-    filePaths.forEach((fPath) => {
-      const isText = this.fileIsText(fPath);
-      promises.push(
-        this.zip.files[fPath]
+    return Promise.all(
+      filePaths.map((fPath) => {
+        const isText = this.fileIsText(fPath);
+        return this.zip.files[fPath]
           .async(isText ? "string" : this.zipType)
-          .then((fContent) => {
-            return cb(
-              fPath.replace(this.codePath + path.sep, ""),
-              fContent,
-              isText
-            );
-          })
-      );
-    });
-
-    return Promise.all(promises);
+          .then((fContent) =>
+            cb(fPath.slice(this.codePath.length + 1), fContent, isText)
+          );
+      })
+    );
   }
 }
 
@@ -90,59 +91,76 @@ export class LocalInput extends Input {
   }
 
   addCodePath(newCodePath, main = false) {
+    // a component imported twice is added once
+    if (this.codePath.includes(newCodePath)) return;
     main ? this.codePath.unshift(newCodePath) : this.codePath.push(newCodePath);
   }
 
+  // a copy of this input that also reads `codePath`; the original is left as it is
+  withCodePath(codePath) {
+    const copy = Object.create(this);
+    copy.codePath = [...this.codePath, codePath];
+    copy.handledExtensions = [...this.handledExtensions];
+    return copy;
+  }
+
   findFile(nameCip) {
-    let self = this;
-    let contentCip = [];
-    this.codePath.forEach(function (codePath) {
+    const contentCip = [];
+    this.codePath.forEach((codePath) => {
       walkDir(
         codePath,
         (fPath, isFolder) => {
           if (isFolder) return;
-          if (fPath.endsWith(nameCip)) {
-            const isText = self.fileIsText(fPath);
+          if (path.relative(codePath, fPath) === nameCip) {
+            const isText = this.fileIsText(fPath);
             contentCip.push(readFile(fPath, !isText));
           }
         },
-        self.ignore
+        this.ignore
       );
     });
     return contentCip;
   }
 
-  copyTemplateCip(tmpCipPath, listCips) {
-    let self = this;
-    this.codePath.forEach(function (codePath) {
+  // copies the files for which `isCipFile(path)` is true, see `copyFile`; returns the folders with copies, in the
+  // order of the code paths
+  copyTemplateCip(tmpCipPath, isCipFile) {
+    // one numbered folder per code path, so same-path files of two components are both kept
+    const folders = [];
+    this.codePath.forEach((codePath, index) => {
+      if (!codePath) return;
+      const folder = path.join(tmpCipPath, String(index), CIP_DIR);
+      let copied = false;
       walkDir(
         codePath,
         (fPath, isFolder) => {
           if (isFolder) return;
-          if (listCips.some((cip) => fPath.includes(cip))) {
-            copyFile(fPath, tmpCipPath);
+          if (isCipFile(fPath)) {
+            copyFile(fPath, folder, codePath);
+            copied = true;
           }
         },
-        self.ignore
+        this.ignore
       );
+      if (copied) folders.push(folder);
     });
+    return folders;
   }
 
   forEachCodeFile(cb) {
-    let self = this;
-    this.codePath.forEach(function (codePath) {
+    this.codePath.forEach((codePath) => {
       walkDir(
         codePath,
         (fPath, isFolder) => {
           if (isFolder) return;
-          const isText = self.fileIsText(fPath);
+          const isText = this.fileIsText(fPath);
           return cb(
             fPath.replace(codePath + path.sep, ""),
             readFile(fPath, !isText),
             isText
           );
         },
-        self.ignore
+        this.ignore
       );
     });
     return Promise.all([]);

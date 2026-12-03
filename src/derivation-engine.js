@@ -12,8 +12,40 @@ import {
 import _eval from "eval";
 import UVLFeatureModel from "./feature-model/feature-model-uvl.js";
 import path from "path";
+import fs from "fs";
+import os from "os";
+
+// a feature model given as an object or as text: json, else xml
+const jsonOrXmlModel = (model) => {
+  if (typeof model == "object") return FeatureModel.fromJson(model);
+  try {
+    return FeatureModel.fromJson(JSON.parse(model));
+  } catch (e) {
+    return FeatureModel.fromXml(model);
+  }
+};
+
+const CIP_DELIMITER = "cip";
+
+// `x.cipmain.html` has the markers of a code insertion point, `x.cip.html` the code for them
+const CIP_MAIN_FILE = /\.cipmain(\.|$)/;
+const CIP_FILE = /\.cip(main)?(\.|$)/;
+const isCipFile = (fPath) => CIP_FILE.test(getFileName(fPath));
+// `dir/x.cipmain.html` -> `dir/x.cip.html` / `dir/x.html`: the marker is the one of the file, not of a folder
+const inFileName = (fPath, replacement) =>
+  path.join(
+    path.dirname(fPath),
+    path.basename(fPath).replace(/\.cipmain(\.|$)/, replacement)
+  );
+const hasContent = (content) =>
+  Boolean(content) && (typeof content != "string" || content.trim() !== "");
 
 export default class DerivationEngine {
+  /**
+   * `await new DerivationEngine(...)` gives the engine: the constructor returns a promise of it. It takes the options
+   * of `fromFolder` (or of `fromZip`, when they have a `zip`), or those same options as positional arguments:
+   * (codePath, featureModel, config, extraJS, modelTransformation, verbose, components).
+   */
   constructor(
     codePath,
     featureModel,
@@ -23,92 +55,111 @@ export default class DerivationEngine {
     verbose,
     components
   ) {
-    const promises = [];
-    if (typeof codePath === "object" && codePath.zip) {
-      // codePath is in fact an object with all the params
-      /**
-       *
-       * @param {zip} zipFile
-       * @param {
-       *          featureModel: path to feature model within the zip file,
-       *          config: path to config within the zip file,
-       *          extraJS: path to extra.js within the zip file,
-       *          verbose: global verbose flag (boolean)
-       *        } opts
-       */
-      this.input = new ZipInput(codePath.zip, codePath.codePath || "code");
-      if (this.input.exists(codePath.extraJS || "extra.js")) {
-        promises.push(
-          this.input
-            .get(codePath.extraJS || "extra.js")
-            .then((content) => (extraJS = content))
-        );
-      }
-      promises.push(
-        this.input
-          .get(codePath.featureModel || "model.xml")
-          .then((content) => (featureModel = content))
-      );
-      promises.push(
-        this.input
-          .get(codePath.config || "config.json")
-          .then((content) => (config = JSON.parse(content)))
-      );
-      if (
-        this.input.exists(codePath.modelTransformation || "transformation.js")
-      ) {
-        promises.push(
-          this.input
-            .get(codePath.modelTransformation || "transformation.js")
-            .then((content) => (modelTransformation = content))
-        );
-      }
-      verbose = codePath.verbose;
-    } else {
-      /**
-       *
-       * @param String codePath - path to the annotated code
-       * @param JSON|XML featureModel - feature model in json or xml text
-       * @param Object config - json with config options
-       * @param JS extraJS - javascript text that work as helper functions during the derivation
-       * @param JSFunction modelTransformation - javascript text with a function that transforms the product
-       * @param boolean verbose - global verbose flag (boolean)
-       */
-      if (typeof codePath === "object") {
-        ({
-          codePath,
-          featureModel,
-          config,
-          extraJS,
-          modelTransformation,
-          verbose,
-          components,
-        } = codePath);
-      }
-      this.input = new LocalInput(codePath);
-    }
-    
-    return Promise.all(promises)
-      .then(() => {
-        this.templateEngine = new TemplateEngine({}, extraJS);
+    const options =
+      typeof codePath === "object"
+        ? codePath
+        : {
+            codePath,
+            featureModel,
+            config,
+            extraJS,
+            modelTransformation,
+            verbose,
+            components,
+          };
+    return options.zip
+      ? DerivationEngine.fromZip(options)
+      : DerivationEngine.fromFolder(options);
+  }
 
-        if (config) {
-          this.setConfig(config);
-        }
+  /** Same arguments as the constructor, as a plain async factory. */
+  static create(...args) {
+    return new DerivationEngine(...args);
+  }
 
-        if (featureModel) {
-          this.setFeatureModel(featureModel, components);
-        }
+  /**
+   * @param {Object} options
+   * @param {String} options.codePath - path to the annotated code
+   * @param {JSON|XML|String} options.featureModel - feature model as json or xml text, or the path to an uvl file
+   * @param {Object} [options.config] - json with config options
+   * @param {String} [options.extraJS] - javascript text with helper functions for the derivation
+   * @param {String} [options.modelTransformation] - javascript text with a function that transforms the product
+   * @param {Boolean} [options.verbose] - global verbose flag
+   * @param {Object} [options.components] - folder of each component an uvl model imports
+   */
+  static async fromFolder({
+    codePath,
+    featureModel,
+    config,
+    extraJS,
+    modelTransformation,
+    verbose,
+    components,
+  }) {
+    const engine = Object.create(DerivationEngine.prototype);
+    engine.input = new LocalInput(codePath);
+    return engine._setup({
+      featureModel,
+      config,
+      extraJS,
+      modelTransformation,
+      verbose,
+      components,
+    });
+  }
 
-        if (modelTransformation) {
-          this.setModelTransformation(modelTransformation);
-        }
+  /**
+   * The paths of the options are within the zip file.
+   *
+   * @param {Object} options
+   * @param {JSZip} options.zip
+   * @param {String} [options.codePath="code"]
+   * @param {String} [options.featureModel="model.xml"]
+   * @param {String} [options.config="config.json"]
+   * @param {String} [options.extraJS="extra.js"] - optional
+   * @param {String} [options.modelTransformation="transformation.js"] - optional
+   * @param {Boolean} [options.verbose]
+   */
+  static async fromZip(options) {
+    const engine = Object.create(DerivationEngine.prototype);
+    engine.input = new ZipInput(options.zip, options.codePath || "code");
 
-        this.verbose = verbose;
-      })
-      .then(() => {
-        return this;
-      });
+    const read = (name) => engine.input.get(name);
+    const readIfExists = (name) =>
+      engine.input.exists(name) ? read(name) : undefined;
+
+    const [featureModel, config, extraJS, modelTransformation] =
+      await Promise.all([
+        read(options.featureModel || "model.xml"),
+        read(options.config || "config.json").then(JSON.parse),
+        readIfExists(options.extraJS || "extra.js"),
+        readIfExists(options.modelTransformation || "transformation.js"),
+      ]);
+
+    return engine._setup({
+      featureModel,
+      config,
+      extraJS,
+      modelTransformation,
+      verbose: options.verbose,
+    });
+  }
+
+  _setup({
+    featureModel,
+    config,
+    extraJS,
+    modelTransformation,
+    verbose,
+    components,
+  }) {
+    this.templateEngine = new TemplateEngine({}, extraJS);
+
+    if (config) this.setConfig(config);
+    if (featureModel) this.setFeatureModel(featureModel, components);
+    if (modelTransformation) this.setModelTransformation(modelTransformation);
+    this.verbose = verbose;
+    return this;
   }
 
   generateZip(product = {}, opts = {}) {
@@ -130,7 +181,7 @@ export default class DerivationEngine {
    *
    */
   generate(product = {}, opts = {}) {
-    this.verbose = opts.verbose || this.verbose;
+    const verbose = opts.verbose || this.verbose;
     opts.type = opts.type || "zip";
 
     if (this.modelTransformation) {
@@ -145,129 +196,133 @@ export default class DerivationEngine {
     );
     const processor = this.templateEngine.createProcessor(features, data);
 
-    if (opts.type == "zip") {
-      this.output = new ZipOutput();
-    } else {
-      this.output = new LocalOutput(opts.outputPath);
-    }
+    const output =
+      opts.type == "zip" ? new ZipOutput() : new LocalOutput(opts.outputPath);
+    const tmpRoot = this.components
+      ? fs.mkdtempSync(path.join(os.tmpdir(), "spl-cip-"))
+      : null;
 
-    //Proceso codeInsertionPoint (cip)
-    const tmpPath = "tmp/";
-    const idCipMain = ".cipmain";
-    const idCip = ".cip";
-    const delimiterCip = "cip";
+    // with components, a file that another component already wrote gets the new code appended
+    const written = new Set();
 
-    if (this.components) {
-      this.input.copyTemplateCip(tmpPath, [idCipMain, idCip]);
-      this.inputCip = new LocalInput(tmpPath);
-      this.outputTmp = new LocalOutput(tmpPath);
+    const generateFile = (fPath, fContent) => {
+      if (verbose) {
+        console.log("");
+        console.log("Input file.....: " + fPath);
+      }
 
-      this.inputCip.forEachCodeFile((fPath, fContent) => {
-        const fileName = getFileName(fPath);
-        if (!fileName.includes(idCipMain)) return;
-        let file = fPath.substring(fPath.indexOf("code"));
-        let fileCip = file.replace("cipmain","cip");
-        let nameWithoutExt = file.replace("cipmain.","");
-        let contentCip = this.inputCip.findFile(fileCip);
-        const generatedContent = processor.process_cpi(
+      fileGenerator
+        .filesToCreate(
           fContent,
-          delimiterCip,
-          {},
-          contentCip
-        );
-        const generatedFilePath = (
-          nameWithoutExt
-        ).replace("./", "");
+          getExtension(fPath),
+          getFileName(fPath),
+          "",
+          {}
+        )
+        .forEach((r) => {
+          const outputPath = (getFolder(fPath) + "/" + r.fileName).replace(
+            "./",
+            ""
+          );
+          if (verbose) {
+            console.log("File name..: " + r.fileName);
+            console.log("Output file: " + getFolder(fPath) + "/" + r.fileName);
+          }
+          if (this.components && isCipFile(fPath)) return;
 
-        if (
-          generatedContent &&
-          (typeof generatedContent != "string" || generatedContent.trim())
-        ) {
-          this.outputTmp.add(generatedFilePath, generatedContent);
-        }
-      });
-      this.input.addCodePath(tmpPath + "code");
-    }
-    //Fin Proceso codeInsertionPoint (cip)
-
-    return this.input
-      .forEachCodeFile((fPath, fContent, isText) => {
-        if (!isText) {
-          return this.output.add(fPath, fContent, true);
-        }
-
-        if (this.verbose) {
-          console.log("");
-          console.log("Input file.....: " + fPath);
-        }
-
-        fileGenerator
-          .filesToCreate(
-            fContent,
+          const generated = processor.process(
+            r.fileContent,
             getExtension(fPath),
-            getFileName(fPath),
-            "",
-            {}
-          )
-          .forEach((r) => {
-            if (this.verbose) {
-              console.log("File name..: " + r.fileName);
-              console.log(
-                "Output file: " + getFolder(fPath) + "/" + r.fileName
-              );
-            }
-            if (this.components) {
-              if (fPath.includes(idCipMain) || fPath.includes(idCip)) return;
-            }
-            let valida = this.components
-              ? this.output.fileExists(fPath)
-              : false;
+            r.context
+          );
+          const exists = this.components && written.has(outputPath);
 
-            const generatedContent = processor.process(
-              r.fileContent,
-              getExtension(fPath),
-              r.context
-            );
-            const generatedFilePath = (
-              getFolder(fPath) +
-              "/" +
-              r.fileName
-            ).replace("./", "");
-            if (
-              generatedContent &&
-              (typeof generatedContent != "string" || generatedContent.trim())
-            ) {
-              if (valida) {
-                return this.output.append(generatedFilePath, generatedContent);
-              } else {
-                return this.output.add(generatedFilePath, generatedContent);
-              }
-            }
-          });
-      })
-      .then(() => this.output.get());
+          if (fContent === "" && !exists) {
+            // an empty file of the platform (`__init__.py`, `.gitkeep`) is part of the product
+            written.add(outputPath);
+            return output.add(outputPath, "", true);
+          }
+          if (!hasContent(generated)) return;
+          written.add(outputPath);
+          return exists
+            ? output.append(outputPath, generated)
+            : output.add(outputPath, generated);
+        });
+    };
+
+    // the executor runs at once, and anything that throws still reaches the cleanup
+    return new Promise((resolve) => {
+      const input = tmpRoot ? this._spliceCips(tmpRoot, processor) : this.input;
+      resolve(
+        input.forEachCodeFile((fPath, fContent, isText) =>
+          isText
+            ? generateFile(fPath, fContent)
+            : output.add(fPath, fContent, true)
+        )
+      );
+    })
+      .then(() => output.get())
+      .finally(() => {
+        if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
+      });
+  }
+
+  /**
+   * Code insertion points: splices each `*.cipmain.*` file with its `*.cip.*` fragments in `tmpRoot`.
+   * Returns the input of this generation: the code paths plus the spliced folder, which takes the place of the
+   * spliced files. It is a copy, so generations that overlap do not see each other's folder.
+   */
+  _spliceCips(tmpRoot, processor) {
+    const tmpPath = tmpRoot + path.sep;
+    const folders = this.input.copyTemplateCip(tmpPath, isCipFile);
+    if (folders.length === 0) return this.input;
+
+    // the copies of each code path, read in the order of the code paths
+    const inputCip = new LocalInput(folders[0]);
+    folders.slice(1).forEach((folder) => inputCip.addCodePath(folder));
+    inputCip.handledExtensions = [...this.input.handledExtensions];
+    const outputTmp = new LocalOutput(tmpPath);
+
+    inputCip.forEachCodeFile((fPath, fContent) => {
+      if (!CIP_MAIN_FILE.test(getFileName(fPath))) return;
+
+      // `fPath` is `code/<file>`, relative to the `__cip__` folder of its code path
+      const file = fPath;
+      const fragments = inputCip.findFile(inFileName(file, ".cip$1"));
+      const spliced = processor.process_cpi(
+        fContent,
+        CIP_DELIMITER,
+        {},
+        fragments
+      );
+      if (hasContent(spliced)) {
+        outputTmp.add(inFileName(file, "$1"), spliced);
+      }
+    });
+    return this.input.withCodePath(path.join(tmpRoot, "code"));
   }
 
   _prepareFeatures(productFeatures) {
-    if (!productFeatures) return {};
+    // no feature model (plain copy of the code): nothing to select
+    if (!this.featureModel) return {};
     const features = {};
     this.featureModel.completeFeatureSelection(productFeatures).forEach((f) => {
-      if (f.includes('.')){
-        const keys = f.split('.'); 
+      if (f.includes(".")) {
+        const keys = f.split(".");
         let current = features;
         keys.forEach((k, index) => {
           if (index === keys.length - 1) {
-            current[k] = true;
+            // an object (truthy) already says `X` is selected when `X.Y` is, whatever the order
+            if (typeof current[k] !== "object") current[k] = true;
           } else {
-            if (!current[k]) {
+            if (typeof current[k] !== "object") {
               current[k] = {};
             }
             current = current[k];
           }
         });
-      }
-      else {
-        features[f] = true;  
+      } else {
+        if (typeof features[f] !== "object") features[f] = true;
       }
     });
     return features;
@@ -277,84 +332,116 @@ export default class DerivationEngine {
     this.modelTransformation = _eval(mt, "transformation.js");
   }
 
-  setFeatureModel(featureModel, components = []) {
+  setFeatureModel(featureModel, components) {
     if (!featureModel) throw "feature model must be provided";
-    components = components ? components : [];
 
-    if (typeof featureModel == "object") {
-      this.featureModel = FeatureModel.fromJson(featureModel);
-    } else {
-      try {
-        this.featureModel = FeatureModel.fromJson(JSON.parse(featureModel));
-      } catch (e) {
-        if (featureModel.endsWith("uvl")) {
-          this.featureModel = FeatureModel.fromUVL(featureModel, components);
-          if (Object.keys(components).length > 0) {
-            this.components = true;
-            this.setComponents(featureModel, components);
-          }
-        } else {
-          this.featureModel = FeatureModel.fromXml(featureModel);
-        }
+    // the components of a previous model are not the ones of this model
+    this._clearComponents();
+
+    // a UVL model is a path: it can import components, which need their own folders
+    if (typeof featureModel == "string" && featureModel.endsWith("uvl")) {
+      components = components || [];
+      this.featureModel = FeatureModel.fromUVL(featureModel, components);
+      if (Object.keys(components).length > 0) {
+        this.components = true;
+        this.setComponents(featureModel, components);
       }
+    } else {
+      this.featureModel = jsonOrXmlModel(featureModel);
     }
 
     this.featureModel.validateFeatureModel();
   }
 
   setConfig(config) {
-    if (Array.isArray(config.delimiters)) {
-      config.delimiters.forEach((d) => {
-        d.extension.forEach((e) => {
-          this.input.addHandledExtension(e);
-          if (d.delimiter) {
-            this.templateEngine.addDelimiters(e, d.delimiter);
-          } else {
-            this.templateEngine.addDelimiter(e, d.start, d.end);
-          }
-        });
-      });
-    }
+    this._registerDelimiters(config.delimiters, (extension, d) =>
+      d.delimiter
+        ? this.templateEngine.addDelimiters(extension, d.delimiter)
+        : this.templateEngine.addDelimiter(extension, d.start, d.end)
+    );
 
     if (Array.isArray(config.ignore)) {
       this.input.setIgnorePattern(config.ignore);
     }
   }
 
+  // `register(extension, delimiter)` for each extension of the delimiters of a config
+  _registerDelimiters(delimiters, register) {
+    if (!Array.isArray(delimiters)) return;
+    delimiters.forEach((d) =>
+      d.extension.forEach((extension) => {
+        this.input.addHandledExtension(extension);
+        register(extension, d);
+      })
+    );
+  }
+
   analyseAnnotations() {
     const report = new AnalysisReport(this.featureModel);
     const analyser = this.templateEngine.createAnalyser();
 
-    return this.input
-      .forEachCodeFile((fPath, fContent, isText) => {
-        if (!isText) return;
-        return report.addAnalysis(
-          fPath,
-          analyser.analyse(fContent, getExtension(fPath))
-        );
-      })
-      .then(() => report);
+    // with components, the code is what generation reads: the code insertion points spliced, without the fragments
+    const tmpRoot = this.components
+      ? fs.mkdtempSync(path.join(os.tmpdir(), "spl-cip-"))
+      : null;
+    return new Promise((resolve) => {
+      const input = tmpRoot
+        ? this._spliceCips(tmpRoot, this.templateEngine.createProcessor({}, {}))
+        : this.input;
+      resolve(
+        input.forEachCodeFile((fPath, fContent, isText) => {
+          if (!isText || (tmpRoot && isCipFile(fPath))) return;
+          return report.addAnalysis(
+            fPath,
+            analyser.analyse(fContent, getExtension(fPath))
+          );
+        })
+      );
+    })
+      .then(() => report)
+      .finally(() => {
+        if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
+      });
+  }
+
+  // what the input and the delimiters were before the components of a model were added to them
+  _clearComponents() {
+    this.components = false;
+    if (!this._base) return;
+    this.input.codePath = this._base.codePath;
+    this.input.handledExtensions = this._base.handledExtensions;
+    this.templateEngine.delimiters = this._base.delimiters;
+    this._base = null;
+  }
+
+  _saveBase() {
+    const delimiters = this.templateEngine.delimiters;
+    this._base = {
+      codePath: [...this.input.codePath],
+      handledExtensions: [...this.input.handledExtensions],
+      delimiters: Object.fromEntries(
+        Object.entries(delimiters).map(([k, v]) => [
+          k,
+          Array.isArray(v) ? [...v] : v,
+        ])
+      ),
+    };
   }
 
   setComponents(featureModel, components) {
-    let names = UVLFeatureModel.getUVLImports(featureModel,components);
-    let codePath = ''      
-    names.forEach((name) => {
-      if (typeof name != "string")
-        codePath = components[name.name];
-      else
-        codePath = components[name];  
-      let config = readJsonFromFile(codePath+`${path.sep}config.json`);
-      if (Array.isArray(config.delimiters)) {
-        config.delimiters.forEach((d) => {
-          d.extension.forEach((e) => {
-            this.input.addHandledExtension(e);
-            this.templateEngine.appendDelimiter(e, d.start, d.end);
-          });
-        });
+    this._saveBase();
+    const [mainName] = Object.keys(components);
+    UVLFeatureModel.getUVLImports(featureModel, components).forEach(
+      ({ name, dir: codePath }) => {
+        const config = readJsonFromFile(path.join(codePath, "config.json"));
+        // a config has one delimiter (`start`, `end`) or a list of them (`delimiter`) for its extensions
+        this._registerDelimiters(config.delimiters, (extension, d) =>
+          (d.delimiter ?? [d]).forEach((pair) =>
+            this.templateEngine.appendDelimiter(extension, pair.start, pair.end)
+          )
+        );
+        this.input.addCodePath(path.join(codePath, "code"), name === mainName);
       }
-
-      this.input.addCodePath(codePath+`${path.sep}code`, name === Object.keys(components)[0] ? true : false);
-    });
+    );
   }
 }

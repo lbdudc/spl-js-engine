@@ -11,58 +11,58 @@ export default class Processor extends Engine {
   process(str, ext, context) {
     let code = this.getTemplateHelperMethods() + "var lines = [];\n";
     let cursor = 0;
-    let match;
-    const delimiterExt = this.getDelimiter(ext);
 
-    if (Array.isArray(delimiterExt)) {
-      let arrayMatchs = [];
-      delimiterExt.forEach((del) => {
-        while ((match = del.regular.exec(str)) !== null) {
-          arrayMatchs.push(match);
-        }
-      });
-      arrayMatchs.sort(function (a, b) {
-        return a.index - b.index;
-      });
-      arrayMatchs.forEach((match) => {
-        code += _newLine(str.slice(cursor, match.index));
-        if (match[1] === "\n") {
-          // javascriptExpression is 'full-line' and starts at
-          // beginning of line, we should add the newline taken by regexp
-          code += 'lines.push("\\n");\n';
-        }
-        code += _newLine(match.slice(1).join(""), true);
-        cursor = match.index + match[0].length;
-      });
-      code += _newLine(str.substr(cursor, str.length - cursor));
-    } else {
-      const delimiter = this.getDelimiter(ext).regular;
+    // an extension has one delimiter or several: every annotation of all of them, in the order of the text
+    const matches = this.getDelimiters(ext)
+      .flatMap((delimiter) =>
+        [...str.matchAll(delimiter.regular)].map((match) => ({
+          match,
+          // where the annotation itself starts, after the line break or spaces the match can take before it
+          token: match.index + match[0].indexOf(delimiter.start),
+        }))
+      )
+      .sort((a, b) => a.match.index - b.match.index);
 
-      while ((match = delimiter.exec(str)) !== null) {
-        code += _newLine(str.slice(cursor, match.index));
-        if (match[1] === "\n") {
-          // javascriptExpression is 'full-line' and starts at
-          // beginning of line, we should add the newline taken by regexp
-          code += 'lines.push("\\n");\n';
-        }
-        code += _newLine(match.slice(1).join(""), true);
-        cursor = match.index + match[0].length;
+    for (const { match, token } of matches) {
+      // an annotation that two delimiters (or one twice) both found is only one
+      if (token < cursor) continue;
+      // the line break before the annotation can be the one the previous annotation took
+      const shared = match.index < cursor;
+      if (!shared) code += _newLine(str.slice(cursor, match.index));
+      if (match[1] === "\n" && !shared) {
+        // javascriptExpression is 'full-line' and starts at
+        // beginning of line, we should add the newline taken by regexp
+        code += 'lines.push("\\n");\n';
       }
-      code += _newLine(str.substr(cursor, str.length - cursor));
+      code += _newLine(match.slice(1).join(""), true);
+      cursor = match.index + match[0].length;
     }
+    code += _newLine(str.slice(cursor));
+
     // eliminating superfluous spaces
     code = (code + 'return lines.join("");').replace(/[\r\t\n]/g, "");
 
-    return new Function("feature", "data", "context", code)(
-      this.features,
-      this.data,
-      context
-    );
+    let template;
+    try {
+      template = new Function("feature", "data", "context", code);
+    } catch (error) {
+      if (error instanceof SyntaxError && /\/\/(?!%)/.test(code)) {
+        // annotation lines are joined, so a // comment hides the rest
+        error.message +=
+          " (hint: use /* */ comments inside annotations, a // comment swallows the rest of the template)";
+      }
+      throw error;
+    }
+    return template(this.features, this.data, context);
   }
 
   process_cpi(str, ext, context, contentCipList) {
-    const { start, end } = this.getDelimiter(ext);
-    return spliceCip({ main: str, fragments: contentCipList, start, end });
+    // one delimiter or a list of them: each one splices its own markers
+    return this.getDelimiters(ext).reduce(
+      (main, { start, end }) =>
+        spliceCip({ main, fragments: contentCipList, start, end }),
+      str
+    );
   }
 }
 

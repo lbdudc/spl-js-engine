@@ -2,8 +2,9 @@ const _DEFAULT_START_DELIMITER = "/*%";
 const _DEFAULT_END_DELIMITER = "%*/";
 const _jsExpression =
   /(^([ \n\t\r])*(var|if|for|else|switch|case|break|{|}|;))(.*)?/g;
-const _featureExpression = /feature.[^ |)&]*/g;
-const _dataExpression = /data.[^ |)&]*/g;
+// `feature.X` / `data.x.y`, not part of a longer name (`myfeature.A`, `a.data.b`) and ended before operators or punctuation
+const _reference = (word) =>
+  new RegExp("(?<![\\w.$])" + word + "\\.[^\\s|)&;,!=<>}\\][(]+", "g");
 
 export default class Delimiter {
   constructor(
@@ -46,8 +47,8 @@ export default class Delimiter {
     );
 
     this.js = _jsExpression;
-    this.feature = _featureExpression;
-    this.data = _dataExpression;
+    this.feature = _reference("feature");
+    this.data = _reference("data");
   }
 
   toString() {
